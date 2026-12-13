@@ -1,9 +1,17 @@
 # Snooker Career
 
-First Android prototype: planar table physics with a separate 3D Godot presentation. All 22 balls have actual positions and velocities; the renderer never decides a pot or match result.
+Android snooker player career prototype, using planar table physics with a separate 3D Godot presentation.
 
-Select one of six archetypes for each player, choose best of 3/5/7/9, and press Play or Next shot. Safety overrides the human-side AI for one shot. Camera switches between overhead and angled views. Playback speed scales physics time without changing the fixed integration step.
+## Career flow
 
-Includes collisions, cloth drag, cushion rebound, pockets, simplified follow/draw, geometric pot selection, basic safety and escape candidates, red/colour scoring, foul points, respotting, colours and frame/match scoring. Not a complete referee or calibrated professional physics engine: spin, multi-shot planning, snooker/miss/free-ball rules, cue-in-hand, rest and pace modelling and AI safety need further work. Career, agents, rankings, training and saves are planned, not implemented in the first match-lab build.
+Create a named 17-year-old professional. Roll each of the 11 agreed skills once (2d8+4, 6–20); then enter the dashboard. The calendar uses 26 fortnights per year. Enter or skip events at their start; the dashboard shows the coming month, and the schedule shows the full season. The 128-player fictional tour uses rolling 52-fortnight points, with simulated historical points for established players. The player starts unranked in points at the bottom of the list.
 
-Godot 4.4.1, Compatibility renderer. Open project.godot in Godot to run on desktop. Android APK build is via Actions, using a debug signing key.
+Matches use the selected player's rolled attributes and their actual drawn opponent. The bracket persists and the next round cannot be skipped by advancing the calendar. Actual player match results feed the bracket, points and match history. Other tour matches use a faster skill-based probabilistic result model. Career data is saved locally between matches and turns; unfinished matches restart if the app is closed.
+
+## Match viewer
+
+Play or advance one shot at a time; Safety overrides the human-side AI for one shot. Camera switches between overhead and angled views. Playback speed scales physics time without changing the fixed integration step.
+
+Includes collisions, cloth drag, cushion rebound, pockets, simplified follow/draw, geometric pot selection, basic safety and escape candidates, red/colour scoring, foul points, respotting, colours and frame/match scoring. Not a complete referee or calibrated professional physics engine: spin, multi-shot planning, snooker/miss/free-ball rules, cue-in-hand, rest and pace modelling and AI safety need further work. Agents, sponsorships and training are not yet implemented.
+
+Godot 4.4.1, Compatibility renderer. Open project.godot in Godot to run on desktop. Android APK build is via Actions, using a debug signing key. Automated physics and career progression checks run before export.
