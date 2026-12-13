@@ -61,6 +61,7 @@ func run_checks():
 	verify_resumed_match(s)
 	verify_longevity(s)
 	verify_q_school(s)
+	verify_origins(s)
 	if failures==0: print("Career checks passed")
 	quit(0 if failures==0 else 1)
 
@@ -217,3 +218,54 @@ func verify_q_school(s):
 	check(not s.can_enter_q_school() and not s.is_pro(0),"Two failed attempts exhaust season")
 	s.data.turn=27
 	check(s.can_enter_q_school() and s.q_attempts_used()==0,"Next season opens new qualification attempts")
+
+func verify_origins(s):
+	var O=preload("res://origins.gd")
+	var a=O.new_story("Story test",17,2026)
+	var b=O.new_story("Story test",17,2026)
+	check(a==b,"Origins seeded generation is reproducible")
+	check(a.ages.size()==36 and int(a.ages[0])==5,"Childhood through age sixteen")
+	var start_skills=a.skills.duplicate()
+	for i in range(5): check(O.choose(a,0),"Valid life decision")
+	check(not a.mini.is_empty() and a.mini.kind=="timing","Timing mini-game appears")
+	check(not O.choose(a,0),"Pending challenge cannot be bypassed by choosing twice")
+	check(O.finish_mini(a,100),"Mini-game applies once")
+	check(not O.finish_mini(a,100),"Cannot farm a completed mini-game")
+	check(a.skills!=start_skills,"Decisions change attributes")
+	for i in range(5): O.choose(a,1)
+	check(a.mini.kind=="memory","Memory challenge appears")
+	var seq=a.mini.sequence.duplicate()
+	for v in seq: check(O.memory_press(a,int(v)),"Memory input accepted")
+	check(a.mini.is_empty(),"Memory challenge completes")
+	var guard=0
+	while not O.ready_to_finish(a) and guard<100:
+		if not a.mini.is_empty(): O.finish_mini(a,80)
+		else: O.choose(a,guard%3)
+		guard+=1
+	check(O.ready_to_finish(a),"Origins reaches adulthood")
+	for value in a.skills: check(int(value)>=1 and int(value)<=100,"Skill bounds preserved")
+	var adult=O.new_story("Late entry",65,42)
+	check(int(adult.entry_age)==65 and int(adult.ages.back())==64,"Older entry includes adult life")
+	# Test actual draft persistence and handoff without overwriting an existing save.
+	s.select_slot(3)
+	s.data={}
+	for path in [s.slot_path(3),s.slot_path(3)+".bak",s.origin_path(3),s.origin_path(3)+".bak"]:
+		if FileAccess.file_exists(path): DirAccess.remove_absolute(ProjectSettings.globalize_path(path))
+	s.origin_draft={}
+	check(s.begin_origin("Origins rookie",17),"Start persistent Origins draft")
+	for i in range(5): s.origin_choose(i%3)
+	s.origin_mini(90)
+	s.select_slot(3)
+	check(int(s.origin_draft.step)==5 and s.origin_draft.history.size()==6,"Origins resumes from saved event and mini-game")
+	guard=0
+	while not O.ready_to_finish(s.origin_draft) and guard<100:
+		if not s.origin_draft.mini.is_empty(): s.origin_mini(75)
+		else: s.origin_choose(guard%3)
+		guard+=1
+	var expected=s.origin_draft.skills.duplicate()
+	check(s.finish_origin(),"Origins becomes a career")
+	check(s.player(0).skills==expected and s.age_of(0)==17 and not s.is_pro(0),"Origins attributes and amateur status transferred")
+	check(s.can_enter_q_school() and s.data.has("origins"),"Q School and permanent life story available")
+	check(s.origin_slot(3).is_empty(),"Completed draft removed")
+	s.load_career()
+	check(s.data.has("origins") and s.can_enter_q_school(),"Life story persists in career save")

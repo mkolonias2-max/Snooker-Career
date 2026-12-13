@@ -11,6 +11,16 @@ var roll_all: Button
 var roll_total: Label
 var rng = RandomNumberGenerator.new()
 var tab = "Dashboard"
+const Origins=preload("res://origins.gd")
+var mini_meter:ProgressBar
+var mini_action:Button
+var mini_hint:Label
+var mini_started:int=0
+var mini_mode:String=""
+var mini_target:float=0.0
+var mini_wait:float=0.0
+var memory_buttons:Array[Button]=[]
+
 
 func _ready():
 	if OS.has_feature("mobile"):
@@ -21,10 +31,14 @@ func _ready():
 	theme.default_font_size = 20
 	if CareerState.menu_seen and CareerState.exists():
 		show_dashboard()
+	elif CareerState.menu_seen and not CareerState.origin_draft.is_empty():
+		show_origins()
 	else:
 		show_saves()
 
 func clear_screen(title: String, subtitle: String):
+	mini_mode=""
+	memory_buttons.clear()
 	for child in get_children():
 		remove_child(child)
 		child.queue_free()
@@ -47,7 +61,7 @@ func clear_screen(title: String, subtitle: String):
 	header.add_child(heading)
 	txt(heading,title,32,Color("d9f4e3"))
 	txt(heading,subtitle,17,Color("9fb5b7"))
-	if CareerState.exists() and tab!="Saves" and tab!="Creation":
+	if CareerState.exists() and tab!="Saves" and tab!="Creation" and tab!="Origins":
 		var nav = HBoxContainer.new()
 		header.add_child(nav)
 		for t in ["Dashboard","Schedule","Rankings","Profile"]:
@@ -317,6 +331,10 @@ func show_profile():
 	clear_screen("PLAYER PROFILE",subtitle())
 	var p = CareerState.player(0)
 	txt(body,"Age %d • %s" % [CareerState.age_of(0),"Retired" if CareerState.is_retired(0) else ("Professional" if CareerState.is_pro(0) else "Amateur")],22)
+	if CareerState.data.has("origins"):
+		var trait_panel=panel(body)
+		txt(trait_panel,"ORIGINS TRAITS",21,Color("a7c7b7"))
+		for k in Origins.TRAITS: txt(trait_panel,"%s: %d / 100" % [k.capitalize(),int(CareerState.data.origins.traits[k])],18)
 	for i in range(11):
 		var r = HBoxContainer.new()
 		body.add_child(r)
@@ -350,6 +368,12 @@ func show_history():
 	txt(log,"TOUR GENERATIONS",22,Color("a7c7b7"))
 	var news:Array=CareerState.data.longevity_log
 	for i in range(news.size()-1,maxi(-1,news.size()-21),-1): txt(log,"Season %d: %s" % [int((int(news[i].turn)-1)/26)+1,news[i].text],18)
+	if CareerState.data.has("origins"):
+		var origin_panel=panel(body)
+		txt(origin_panel,"ORIGINS — YOUR LIFE STORY",22,Color("a7c7b7"))
+		for h in CareerState.data.origins.history:
+			txt(origin_panel,"Age %d • %s" % [int(h.age),h.title],19)
+			txt(origin_panel,"%s — %s" % [h.choice,h.result],17)
 	var q_history:Array=CareerState.data.q_school.history
 	if not q_history.is_empty():
 		var q_panel=panel(body)
@@ -373,14 +397,20 @@ func show_saves():
 		var saved=CareerState.slot_data(i)
 		txt(p,"SAVE SLOT %d" % i,24,Color("a7c7b7"))
 		if saved.is_empty():
-			txt(p,"Empty slot",19)
-			btn(p,"New career",func():
-				CareerState.select_slot(i)
-				CareerState.menu_seen=true
-				rolled.resize(11)
-				rolled.fill(-1)
-				show_creation()
-			)
+			var draft=CareerState.origin_slot(i)
+			if not draft.is_empty():
+				txt(p,"%s • Origins, age %d" % [draft.name,Origins.age_now(draft)],22)
+				btn(p,"Continue Origins",func(): CareerState.select_slot(i); CareerState.menu_seen=true; show_origins())
+			else:
+				txt(p,"Empty slot",19)
+				btn(p,"New career — Origins",func(): CareerState.select_slot(i); CareerState.menu_seen=true; show_origin_setup())
+				btn(p,"Quick start — dice",func():
+					CareerState.select_slot(i)
+					CareerState.menu_seen=true
+					rolled.resize(11)
+					rolled.fill(-1)
+					show_creation()
+				)
 		else:
 			txt(p,str(saved.players[0].name),26)
 			txt(p,"Season %d • Fortnight %d • %d wins" % [int((int(saved.turn)-1)/26)+1,(int(saved.turn)-1)%26+1,int(saved.wins)],18)
@@ -426,3 +456,142 @@ func valid_start_age()->bool:
 	if not is_instance_valid(age_field): return false
 	var value=age_field.text.strip_edges()
 	return value.is_valid_int() and int(value)>=16
+
+func show_origin_setup():
+	tab="Origins"
+	clear_screen("ORIGINS","Your life before the professional tour")
+	var p=panel(body)
+	txt(p,"Every career begins with a different story. Your decisions, natural aptitude and mini-game performance shape your 11 snooker attributes.",22)
+	txt(p,"Player name",20)
+	var n=LineEdit.new()
+	n.placeholder_text="Enter your name"
+	n.max_length=36
+	p.add_child(n)
+	txt(p,"Age when you first attempt Q School (16+)",20)
+	var a=LineEdit.new()
+	a.text="17"
+	p.add_child(a)
+	txt(p,"Begin at age five. Later entry ages include additional adult-life events.",18,Color("a7c7b7"))
+	var start=btn(p,"Begin Origins",func():
+		var value=a.text.strip_edges()
+		if value.is_valid_int() and int(value)>=16 and CareerState.begin_origin(n.text.strip_edges(),int(value)): show_origins()
+	)
+	start.disabled=true
+	var refresh=func():
+		var value=a.text.strip_edges()
+		start.disabled=n.text.strip_edges().is_empty() or not value.is_valid_int() or int(value)<16
+	n.text_changed.connect(func(_v): refresh.call())
+	a.text_changed.connect(func(_v): refresh.call())
+	btn(body,"Back to saves",show_saves)
+
+func show_origins():
+	tab="Origins"
+	var d:Dictionary=CareerState.origin_draft
+	if d.is_empty(): show_saves(); return
+	clear_screen("ORIGINS","%s • Age %d • Q School at %d" % [d.name,Origins.age_now(d),int(d.entry_age)])
+	var progress=ProgressBar.new()
+	progress.max_value=d.ages.size()
+	progress.value=int(d.step)
+	progress.custom_minimum_size.y=22
+	body.add_child(progress)
+	if not d.history.is_empty():
+		var h=d.history.back()
+		var result=panel(body)
+		txt(result,"PREVIOUS EVENT • "+str(h.title),18,Color("a7c7b7"))
+		txt(result,str(h.result),20)
+	if not d.mini.is_empty():
+		show_origin_mini(d)
+	elif Origins.ready_to_finish(d):
+		var finish=panel(body)
+		txt(finish,"YOUR STORY SO FAR",26,Color("a7e4ba"))
+		txt(finish,"At age %d, you are ready to attempt Q School."%int(d.entry_age),22)
+		for i in range(11): txt(finish,"%s: %d / 100" % [CareerState.SKILL_NAMES[i],int(d.skills[i])],19)
+		btn(finish,"Begin amateur career",func():
+			if CareerState.finish_origin(): show_dashboard()
+		)
+	else:
+		var event=Origins.event_for(d)
+		var p=panel(body)
+		txt(p,str(event[1]),28,Color("d9f4e3"))
+		txt(p,str(event[2]),22)
+		for i in range(3):
+			var choice=btn(p,str(event[3+i][0]),func(): CareerState.origin_choose(i); show_origins())
+			choice.custom_minimum_size.y=68
+			choice.autowrap_mode=TextServer.AUTOWRAP_WORD_SMART
+		var traits=panel(body)
+		txt(traits,"YOUR BACKGROUND",17,Color("a7c7b7"))
+		txt(traits,["Limited resources","Ordinary circumstances","Supportive resources"][int(d.background)],20)
+		for k in Origins.TRAITS: txt(traits,"%s: %d" % [k.capitalize(),int(d.traits[k])],18)
+	btn(body,"Save and return to saves",show_saves)
+
+func show_origin_mini(d:Dictionary):
+	var p=panel(body)
+	var kind:String=d.mini.kind
+	mini_started=Time.get_ticks_msec()
+	if kind=="timing":
+		txt(p,"CUE TIMING",27,Color("d9f4e3"))
+		txt(p,"Tap Strike when the moving meter reaches the target percentage.",20)
+		mini_target=float(d.mini.target)
+		txt(p,"Target: %d%%" % roundi(mini_target*100),24,Color("a7e4ba"))
+		mini_meter=ProgressBar.new()
+		mini_meter.max_value=100
+		mini_meter.custom_minimum_size.y=46
+		p.add_child(mini_meter)
+		mini_action=btn(p,"Strike",func():
+			var v=float(mini_meter.value)/100.0
+			CareerState.origin_mini(roundi(clampf(1.0-absf(v-mini_target)*3.0,0.0,1.0)*100.0))
+			show_origins()
+		)
+		mini_action.custom_minimum_size.y=72
+		mini_mode="timing"
+	elif kind=="reaction":
+		txt(p,"REACTION TEST",27,Color("d9f4e3"))
+		txt(p,"Wait for GO, then tap as quickly as you can. An early tap counts as a false start.",20)
+		mini_wait=float(d.mini.wait)
+		mini_hint=txt(p,"WAIT",30,Color("e9be78"))
+		mini_action=btn(p,"Tap",func():
+			var elapsed=float(Time.get_ticks_msec()-mini_started)/1000.0-mini_wait
+			var score=0 if elapsed<0.0 else roundi(clampf(1.15-elapsed*1.35,0.0,1.0)*100.0)
+			CareerState.origin_mini(score)
+			show_origins()
+		)
+		mini_action.custom_minimum_size.y=72
+		mini_mode="reaction"
+	else:
+		txt(p,"PATTERN MEMORY",27,Color("d9f4e3"))
+		txt(p,"Memorise the four numbers, then enter them in order.",20)
+		var guesses:Array=d.mini.guesses
+		var digits:Array=[]
+		for v in d.mini.sequence: digits.append(str(int(v)))
+		mini_hint=txt(p,"   ".join(digits) if guesses.is_empty() else "Entered %d / 4" % guesses.size(),30)
+		var grid=GridContainer.new()
+		grid.columns=2
+		p.add_child(grid)
+		for i in range(1,5):
+			var b=btn(grid,str(i),func():
+				CareerState.origin_memory(i)
+				show_origins()
+			)
+			b.custom_minimum_size=Vector2(120,76)
+			b.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+			b.disabled=guesses.is_empty()
+			memory_buttons.append(b)
+		if guesses.is_empty(): mini_mode="memory"
+	btn(p,"Skip challenge",func(): CareerState.origin_mini(0); show_origins())
+
+func _process(_delta):
+	if mini_mode.is_empty(): return
+	var elapsed=float(Time.get_ticks_msec()-mini_started)/1000.0
+	match mini_mode:
+		"timing":
+			if is_instance_valid(mini_meter): mini_meter.value=(1.0-absf(fmod(elapsed*1.2,2.0)-1.0))*100.0
+		"reaction":
+			if elapsed>=mini_wait and is_instance_valid(mini_hint):
+				mini_hint.text="GO!"
+				mini_hint.add_theme_color_override("font_color",Color("a7e4ba"))
+		"memory":
+			if elapsed>=2.4:
+				if is_instance_valid(mini_hint): mini_hint.text="Enter the sequence"
+				for b in memory_buttons:
+					if is_instance_valid(b): b.disabled=false
+				mini_mode=""

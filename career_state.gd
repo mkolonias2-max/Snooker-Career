@@ -3,6 +3,7 @@ extends Node
 const SKILL_NAMES = ["Long Potting","Break-Building Efficiency","Cue Ball Control","Positional Recovery","Cue Action","Cue Ball Effects Strength","Rest Play / Bridging","Defense & Escape","Shot Selection","Tempo Control","Endgame (Colours)"]
 const SAVE_PATH = "user://career_v1.json"
 const Roster = preload("res://real_roster.gd")
+const Origins = preload("res://origins.gd")
 const ROUND_NAMES = ["Last 128","Last 64","Last 32","Last 16","Quarter-final","Semi-final","Final"]
 const POINTS = [360,600,1000,1600,2500,4000,6000,10000]
 # Official 2026/27 event roster; compressed game dates, estimated prize tables.
@@ -35,6 +36,8 @@ var rng = RandomNumberGenerator.new()
 var match_requested = false
 var slot = 1
 var menu_seen = false
+var origin_draft:Dictionary={}
+
 
 func _ready():
 	rng.randomize()
@@ -60,6 +63,7 @@ func select_slot(n: int):
 	slot=n
 	match_requested=false
 	load_career()
+	origin_draft=origin_slot(n)
 
 func load_career():
 	data=slot_data(slot)
@@ -107,14 +111,14 @@ func train_fortnight():
 		var skill=int(data.training_focus[week])
 		if skill<0 or skill>=11: continue
 		var level=int(player(0).skills[skill])
-		var chance=clampf((0.94-float(level)*0.0075)*training_age_factor(0,skill),0.025,0.90)
+		var chance=clampf((0.94-float(level)*0.0075)*training_age_factor(0,skill)*origin_training_factor(),0.025,0.90)
 		var gain=1 if level<100 and rng.randf()<chance else 0
 		player(0).skills[skill]=mini(100,level+gain)
 		var report="%s: %d → %d" % [SKILL_NAMES[skill],level,level+gain] if gain>0 else SKILL_NAMES[skill]+(": already at maximum" if level==100 else ": no improvement")
 		data.training_log.append({"turn":int(data.turn),"week":week+1,"text":report})
 	while data.training_log.size()>104: data.training_log.pop_front()
 
-func create_player(player_name: String, ratings: Array, through_q_school:bool=false,start_age:int=17):
+func create_player(player_name: String, ratings: Array, through_q_school:bool=false,start_age:int=17,origin:Dictionary={}):
 	data = {"version":1,"skill_scale":100,"turn":1,"players":[],"ledger":[],"events_done":{},"event":{},"history":[],"wins":0,"losses":0,"earnings":0,"champions":[]}
 	data.players.append({"id":0,"name":player_name,"age":maxi(16,start_age),"skills":ratings.duplicate()})
 	for i in range(Roster.NAMES.size()):
@@ -131,6 +135,10 @@ func create_player(player_name: String, ratings: Array, through_q_school:bool=fa
 	ensure_longevity()
 	ensure_q_school()
 	player(0)["tour_member"]=not through_q_school
+	if not origin.is_empty():
+		data["origins"]=origin.duplicate(true)
+		var trait:Dictionary=origin.traits
+		player(0).ageing.resilience=clampf(float(player(0).ageing.resilience)*(1.3-float(trait.resilience)/140.0),0.35,1.7)
 	save_career()
 
 func season() -> int:
@@ -266,7 +274,11 @@ func enter_event() -> bool:
 func opponent_id() -> int:
 	if not active_event(): return -1
 	var d: Array = data.event.draw
-	var i = d.find(0)
+	var i=-1
+	for j in range(d.size()):
+		if int(d[j])==0:
+			i=j
+			break
 	if i<0: return -1
 	return int(d[i+1 if i%2==0 else i-1])
 
@@ -280,7 +292,7 @@ func round_turn(event: Dictionary, r: int) -> int:
 	var offset = 0
 	if duration==2: offset = [0,0,1,1,1,1,1][r]
 	if duration==3: offset = [0,0,1,1,2,2,2][r]
-	return int(event.absolute_start)+offset
+	return int(event.get("absolute_start",data.turn))+offset
 
 func can_play() -> bool:
 	return active_event() and int(data.turn)>=round_turn(data.event.info,int(data.event.round))
@@ -310,17 +322,17 @@ func npc_winner(a: int,b: int) -> int:
 
 func award(id: int,round_index: int,event: Dictionary):
 	if id<0: return
-	if id!=0: note_competition(id,int(event.absolute_start))
+	if id!=0: note_competition(id,int(event.get("absolute_start",data.turn)))
 	if round_index==7:
 		var p=player(id)
-		p["oldest_title_age"]=maxi(int(p.get("oldest_title_age",0)),age_at(id,int(event.absolute_start)))
+		p["oldest_title_age"]=maxi(int(p.get("oldest_title_age",0)),age_at(id,int(event.get("absolute_start",data.turn))))
 	if event_kind(event)=="Ranking":
 		var pts = POINTS[round_index]*(2 if event.major else 1)
-		data.ledger.append({"id":id,"points":pts,"turn":int(event.absolute_start)})
+		data.ledger.append({"id":id,"points":pts,"turn":int(event.get("absolute_start",data.turn))})
 	if id==0:
 		data.earnings = int(data.get("earnings",0))+roundi(float(event.get("prize",100000))*float(POINTS[round_index])/10000.0)
 	if round_index==7 and event_kind(event)!="Seniors":
-		data.champions.append({"id":id,"turn":int(event.absolute_start)})
+		data.champions.append({"id":id,"turn":int(event.get("absolute_start",data.turn))})
 
 func complete_match(won: bool, our_frames: int, their_frames: int, high_break: int):
 	if not active_event() or opponent_id()<0 or not can_play(): return
@@ -592,3 +604,64 @@ func complete_q_school(won:bool,our_frames:int,their_frames:int,high_break:int):
 	data["match_snapshot"]={}
 	match_requested=false
 	save_career()
+
+func origin_training_factor()->float:
+	if not data.has("origins"): return 1.0
+	var traits:Dictionary=data.origins.traits
+	return clampf(0.8+(float(traits.learning)+float(traits.discipline))/500.0,0.9,1.2)
+
+func origin_path(n:int)->String:
+	return "user://origins_slot_%d.json"%n
+
+func origin_slot(n:int)->Dictionary:
+	for path in [origin_path(n),origin_path(n)+".bak"]:
+		if not FileAccess.file_exists(path): continue
+		var f=FileAccess.open(path,FileAccess.READ)
+		if f==null: continue
+		var d=JSON.parse_string(f.get_as_text())
+		if d is Dictionary and d.has("ages") and d.has("skills") and d.has("rng_state"): return d
+	return {}
+
+func save_origin():
+	if origin_draft.is_empty(): return
+	var path=origin_path(slot)
+	var f=FileAccess.open(path+".tmp",FileAccess.WRITE)
+	if f==null: return
+	f.store_string(JSON.stringify(origin_draft))
+	f.close()
+	var absolute=ProjectSettings.globalize_path(path)
+	if FileAccess.file_exists(path):
+		if FileAccess.file_exists(path+".bak"): DirAccess.remove_absolute(absolute+".bak")
+		DirAccess.rename_absolute(absolute,absolute+".bak")
+	DirAccess.rename_absolute(absolute+".tmp",absolute)
+
+func begin_origin(n:String,entry_age:int)->bool:
+	if exists() or not origin_draft.is_empty() or entry_age<16 or n.strip_edges().is_empty(): return false
+	origin_draft=Origins.new_story(n,entry_age,rng.randi())
+	save_origin()
+	return true
+
+func origin_choose(index:int)->bool:
+	if origin_draft.is_empty() or not Origins.choose(origin_draft,index): return false
+	save_origin()
+	return true
+
+func origin_memory(value:int)->bool:
+	if origin_draft.is_empty() or not Origins.memory_press(origin_draft,value): return false
+	save_origin()
+	return true
+
+func origin_mini(score:int)->bool:
+	if origin_draft.is_empty() or not Origins.finish_mini(origin_draft,score): return false
+	save_origin()
+	return true
+
+func finish_origin()->bool:
+	if exists() or origin_draft.is_empty() or not Origins.ready_to_finish(origin_draft): return false
+	var d=origin_draft.duplicate(true)
+	create_player(str(d.name),d.skills,true,int(d.entry_age),d)
+	if not slot_data(slot).has("origins"): return false
+	for path in [origin_path(slot),origin_path(slot)+".bak",origin_path(slot)+".tmp"]:
+		if FileAccess.file_exists(path): DirAccess.remove_absolute(ProjectSettings.globalize_path(path))
+	origin_draft={}
+	return true
