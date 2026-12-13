@@ -66,7 +66,7 @@ func run_checks():
 	verify_spectator(s)
 	verify_instant_result(s)
 	verify_creation_controls(s)
-	verify_fixed_dashboard(s)
+	await verify_fixed_dashboard(s)
 	if failures==0: print("Career checks passed")
 	quit(0 if failures==0 else 1)
 
@@ -412,7 +412,12 @@ func verify_fixed_dashboard(s):
 	s.create_player("Dashboard Long Player Name",[50,50,50,50,50,50,50,50,50,50,50])
 	var ui=load("res://Career.tscn").instantiate()
 	root.add_child(ui)
+	# Explicit portrait content rectangle, independent of the headless window size.
+	ui.set_anchors_and_offsets_preset(Control.PRESET_TOP_LEFT)
+	ui.position=Vector2.ZERO
+	ui.size=Vector2(720,1280)
 	ui.show_dashboard()
+	await verify_dashboard_bounds(ui,"Initial dashboard")
 	check(ui.body.get_parent()==ui.root,"Dashboard uses fixed layout without scroll container")
 	check(s.latest_training_report().is_empty(),"No training report before first fortnight")
 	s.set_training(0,0)
@@ -433,18 +438,31 @@ func verify_fixed_dashboard(s):
 	s.data.history.append({"event":"Masters","round":"Final","opponent":"Long opponent name","us":4,"them":3,"turn":16,"break":90})
 	ui.show_dashboard()
 	check(ui.body.get_parent()==ui.root,"Active match dashboard still has no scrolling")
-	check(ui.root.get_combined_minimum_size().y<=1236,"Full active match dashboard fits portrait height: "+str(ui.root.get_combined_minimum_size()))
-	check(ui.root.get_combined_minimum_size().x<=676,"Full active match dashboard fits portrait width: "+str(ui.root.get_combined_minimum_size()))
+	await verify_dashboard_bounds(ui,"Active match dashboard")
 	s.data.event={}
 	s.data.turn=1
 	s.player(0).tour_member=false
 	ui.show_dashboard()
-	check(ui.root.get_combined_minimum_size().y<=1236,"Q School dashboard fits portrait height")
+	await verify_dashboard_bounds(ui,"Q School dashboard")
 	s.player(0).tour_member=true
 	ui.show_dashboard()
-	check(ui.root.get_combined_minimum_size().y<=1236,"Tournament entry dashboard fits portrait height")
+	await verify_dashboard_bounds(ui,"Tournament entry dashboard")
 	s.player(0).retired=true
 	ui.show_dashboard()
-	check(ui.root.get_combined_minimum_size().y<=1236,"Retirement dashboard fits portrait height")
+	await verify_dashboard_bounds(ui,"Retirement dashboard")
 	root.remove_child(ui)
 	ui.free()
+
+func verify_dashboard_bounds(ui:Control,description:String):
+	# Container minimum sizes and child rectangles settle via deferred sorting.
+	await process_frame
+	await process_frame
+	await process_frame
+	var minimum=ui.root.get_combined_minimum_size()
+	check(minimum.y<=1236.0 and minimum.x<=676.0,description+" minimum fits portrait: "+str(minimum))
+	check(ui.root.size.x>=675.0 and ui.root.size.y>=1235.0,description+" received the full portrait content area: "+str(ui.root.size))
+	var bounds=Rect2(Vector2(22,22),Vector2(676,1236))
+	for card in ui.body.get_children():
+		var rect=card.get_global_rect()
+		check(bounds.grow(1.0).encloses(rect),description+" card visible without scrolling: "+str(rect))
+	check(ui.body.get_parent()==ui.root,description+" has no scroll container")

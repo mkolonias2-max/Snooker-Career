@@ -85,6 +85,10 @@ func clear_screen(title: String, subtitle: String, fixed_dashboard:bool=false):
 			var page=pages[i]
 			var n=btn(nav,names[i],func(): navigate(page))
 			n.custom_minimum_size=Vector2(0,76 if fixed_dashboard else 82)
+			# Navigation is single-line: wrapping at an unresolved width inflates the minimum height.
+			n.autowrap_mode=TextServer.AUTOWRAP_OFF
+			n.clip_text=true
+			n.text_overrun_behavior=TextServer.OVERRUN_TRIM_ELLIPSIS
 			n.add_theme_font_size_override("font_size",27)
 			n.size_flags_horizontal=Control.SIZE_EXPAND_FILL
 			n.disabled=tab==page
@@ -259,7 +263,7 @@ func show_dashboard():
 		else:
 			var actions=HBoxContainer.new()
 			card.add_child(actions)
-			dash_button(actions,"Advance fortnight",advance)
+			dash_button(actions,"Advance",advance)
 			dash_button(actions,"Bracket",show_bracket)
 	elif not CareerState.data.get("spectator_event",{}).is_empty():
 		var bracket:Dictionary=CareerState.data.spectator_event
@@ -275,7 +279,7 @@ func show_dashboard():
 		var actions=HBoxContainer.new()
 		card.add_child(actions)
 		dash_button(actions,"Begin comeback",func(): CareerState.set_retired(0,false); show_dashboard())
-		dash_button(actions,"Advance fortnight",advance)
+		dash_button(actions,"Advance",advance)
 	elif not CareerState.is_pro(0):
 		dash_text(card,"Q SCHOOL",30)
 		dash_text(card,"Attempts %d/2 • Four wins to qualify" % CareerState.q_attempts_used(),26,Color("b8c9c4"))
@@ -283,7 +287,7 @@ func show_dashboard():
 			var actions=HBoxContainer.new()
 			card.add_child(actions)
 			dash_button(actions,"Enter Q School",func(): CareerState.enter_q_school(); show_dashboard())
-			dash_button(actions,"Advance fortnight",advance)
+			dash_button(actions,"Advance",advance)
 		else:
 			dash_text(card,"Next opportunity: start of next season.",25)
 			dash_button(card,"Advance fortnight",advance)
@@ -293,8 +297,8 @@ func show_dashboard():
 		dash_text(card,"%d players • %s" % [event.field,CareerState.event_kind(event)],26,Color("b8c9c4"))
 		var actions=HBoxContainer.new()
 		card.add_child(actions)
-		dash_button(actions,"Enter tournament",func(): CareerState.enter_event(); show_dashboard())
-		dash_button(actions,"Skip tournament",advance)
+		dash_button(actions,"Enter event",func(): CareerState.enter_event(); show_dashboard())
+		dash_button(actions,"Skip event",advance)
 	else:
 		var event=CareerState.event_at(int(CareerState.data.turn))
 		dash_text(card,"No match scheduled" if event.is_empty() else str(event.name),30)
@@ -375,7 +379,10 @@ func dash_panel(parent:Control)->VBoxContainer:
 
 func dash_button(parent:Control,title:String,action:Callable)->Button:
 	var b=btn(parent,title,action)
-	b.custom_minimum_size=Vector2(0,70)
+	b.custom_minimum_size=Vector2(0,76)
+	b.autowrap_mode=TextServer.AUTOWRAP_OFF
+	b.clip_text=true
+	b.text_overrun_behavior=TextServer.OVERRUN_TRIM_ELLIPSIS
 	b.add_theme_font_size_override("font_size",27)
 	return b
 
