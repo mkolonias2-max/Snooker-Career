@@ -195,10 +195,19 @@ func show_dashboard():
 	for item in CareerState.rankings():
 		if item.id==0: break
 		rank += 1
-	for item in [["WORLD RANK","#"+str(rank)],["ROLLING POINTS",str(CareerState.total_points(0))],["MATCH RECORD","%d–%d" % [CareerState.data.wins,CareerState.data.losses]],["AGE",str(17+CareerState.season()-1)],["PRIZE EARNINGS","£"+str(CareerState.data.get("earnings",0))]]:
+	for item in [["WORLD RANK","Retired" if CareerState.is_retired(0) else "#"+str(rank)],["ROLLING POINTS",str(CareerState.total_points(0))],["MATCH RECORD","%d–%d" % [CareerState.data.wins,CareerState.data.losses]],["AGE",str(CareerState.age_of(0))],["PRIZE EARNINGS","£"+str(CareerState.data.get("earnings",0))]]:
 		var p = panel(stats)
 		txt(p,item[0],15,Color("a7c7b7"))
 		txt(p,item[1],29)
+	var life=panel(body)
+	txt(life,"CAREER LONGEVITY",17,Color("a7c7b7"))
+	txt(life,"%.1f years between first and last competition • %d comeback(s)" % [CareerState.career_span(0),int(CareerState.player(0).comebacks)],19)
+	if CareerState.career_span(0)>64.0: txt(life,"64-YEAR LONGEVITY BENCHMARK SURPASSED",21,Color("a7e4ba"))
+	if not CareerState.active_event():
+		if CareerState.is_retired(0):
+			btn(life,"Return to competition",func(): CareerState.set_retired(0,false); show_dashboard())
+		else:
+			btn(life,"Consider retirement",confirm_retirement)
 	var training=panel(body)
 	txt(training,"WEEKLY TRAINING",17,Color("a7c7b7"))
 	for week in range(2):
@@ -266,11 +275,11 @@ func show_schedule():
 func show_rankings():
 	clear_screen("WORLD RANKINGS",subtitle()+"   •   Rolling 52 fortnights")
 	var list = CareerState.rankings()
-	var player_rank = 0
+	var player_rank = -1
 	for i in range(list.size()):
 		if list[i].id==0: player_rank = i
 	var our = panel(body)
-	txt(our,"YOUR RANK: #%d   |   %d points" % [player_rank+1,list[player_rank].points],24,Color("a7e4ba"))
+	txt(our,"RETIRED — not ranked" if player_rank<0 else "YOUR RANK: #%d   |   %d points" % [player_rank+1,list[player_rank].points],24,Color("a7e4ba"))
 	for i in range(list.size()):
 		var item = list[i]
 		var row = HBoxContainer.new()
@@ -279,11 +288,12 @@ func show_rankings():
 		num.custom_minimum_size.x = 65
 		var n = txt(row,CareerState.player(item.id).name,20,Color("a7e4ba") if item.id==0 else Color("e2e9e9"))
 		n.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		txt(row,str(item.points),20)
+		txt(row,"%d yrs • %d" % [CareerState.age_of(int(item.id)),item.points],20)
 
 func show_profile():
 	clear_screen("PLAYER PROFILE",subtitle())
 	var p = CareerState.player(0)
+	txt(body,"Age %d • %s" % [CareerState.age_of(0),"Retired" if CareerState.is_retired(0) else "Active"],22)
 	for i in range(11):
 		var r = HBoxContainer.new()
 		body.add_child(r)
@@ -296,10 +306,27 @@ func show_profile():
 		bar.custom_minimum_size.y = 22
 		bar.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		r.add_child(bar)
-		txt(r,"%d / 20" % p.skills[i],20)
+		txt(r,"%d / 100" % p.skills[i],20)
 
 func show_history():
 	clear_screen("CAREER HISTORY",subtitle())
+	var records=panel(body)
+	txt(records,"LONGEVITY RECORDS (IN-GAME)",22,Color("a7c7b7"))
+	var leaders=CareerState.longevity_records()
+	for i in range(mini(10,leaders.size())):
+		var rec=leaders[i]
+		txt(records,"%d. %s — %.1f years • last played at %d" % [i+1,CareerState.player(int(rec.id)).name,rec.span,rec.oldest],18)
+	var oldest:Dictionary={}
+	var title:Dictionary={}
+	for rec in leaders:
+		if oldest.is_empty() or int(rec.oldest)>int(oldest.oldest): oldest=rec
+		if int(rec.oldest_title)>0 and (title.is_empty() or int(rec.oldest_title)>int(title.oldest_title)): title=rec
+	if not oldest.is_empty(): txt(records,"Oldest competitor: %s (%d)" % [CareerState.player(int(oldest.id)).name,oldest.oldest],19)
+	if not title.is_empty(): txt(records,"Oldest champion: %s (%d)" % [CareerState.player(int(title.id)).name,title.oldest_title],19)
+	var log=panel(body)
+	txt(log,"TOUR GENERATIONS",22,Color("a7c7b7"))
+	var news:Array=CareerState.data.longevity_log
+	for i in range(news.size()-1,maxi(-1,news.size()-21),-1): txt(log,"Season %d: %s" % [int((int(news[i].turn)-1)/26)+1,news[i].text],18)
 	if CareerState.data.history.is_empty(): txt(body,"No matches played yet.",22)
 	for i in range(CareerState.data.history.size()-1,-1,-1):
 		var h = CareerState.data.history[i]
@@ -353,3 +380,13 @@ func show_training():
 	for i in range(log.size()-1,maxi(-1,log.size()-15),-1):
 		var entry=log[i]
 		txt(history,"Fortnight %d, week %d — %s" % [entry.turn,entry.week,entry.text],18)
+
+func confirm_retirement():
+	var dialog=ConfirmationDialog.new()
+	dialog.title="Retire from the tour?"
+	dialog.dialog_text="You can return to competition later. Time and ageing continue while retired."
+	dialog.ok_button_text="Retire"
+	add_child(dialog)
+	dialog.confirmed.connect(func(): CareerState.set_retired(0,true); show_dashboard())
+	dialog.canceled.connect(dialog.queue_free)
+	dialog.popup_centered()

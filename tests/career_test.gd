@@ -59,6 +59,7 @@ func run_checks():
 	s.data.turn=53
 	check(s.total_points(0)==0,"Points expire after 52 fortnights")
 	verify_resumed_match(s)
+	verify_longevity(s)
 	if failures==0: print("Career checks passed")
 	quit(0 if failures==0 else 1)
 
@@ -157,3 +158,31 @@ func verify_referee(m):
 	m.sim.sunk.assign([6])
 	m.resolve_shot()
 	check(m.scores==[2,0] and m.phase==2 and m.sim.balls[6].live,"Free ball scores ball-on value and is respotted; actual yellow remains on")
+
+func verify_longevity(s):
+	s.select_slot(2)
+	s.create_player("Longevity test",[90,90,90,90,90,90,90,90,90,90,90])
+	check(s.age_of(0)==17,"Age at debut")
+	s.note_competition(0,1)
+	s.data.turn=1+26*65
+	s.note_competition(0,int(s.data.turn))
+	check(s.age_of(0)==82,"No fixed maximum career age")
+	check(s.career_span(0)==65.0,"65-year competition span recorded")
+	check(s.eligible_field(s.CALENDAR[0]).has(0),"Elderly player eligible for open tournament")
+	check(s.set_retired(0,true),"Voluntary retirement")
+	check(not s.can_enter() and not s.eligible_field(s.CALENDAR[0]).has(0),"Retired player excluded")
+	check(s.set_retired(0,false) and s.can_enter(),"Comeback restores eligibility")
+	check(int(s.player(0).comebacks)==1,"Comeback recorded")
+	s.player(0).ageing={"peak_shift":0,"resilience":1.0}
+	s.rng.seed=1234
+	s.annual_development()
+	check(s.age_of(0)==82 and not s.is_retired(0),"Annual update never forces human retirement")
+	check(int(s.player(0).skills[0])<90,"Physical skill declines")
+	check(s.player(0).skills[8]>=s.player(0).skills[0],"Tactical skill ages more slowly")
+	var n:int=s.data.players.size()
+	s.add_prospect()
+	check(s.data.players.size()==n+1 and s.age_of(n)>=16 and s.age_of(n)<=21,"New prospect receives permanent identity and correct age")
+	s.save_career()
+	s.load_career()
+	check(s.career_span(0)==65.0 and int(s.player(0).comebacks)==1,"Longevity survives save reload")
+	check(s.age_of(n)<=21,"Prospect age survives reload")

@@ -73,6 +73,7 @@ func load_career():
 	# Preserve existing career identities and historical results on migration.
 	ensure_training()
 	if data.has("rng_state"): rng.state=int(str(data.rng_state))
+	ensure_longevity()
 
 func save_career():
 	if not exists(): return
@@ -100,11 +101,12 @@ func set_training(week: int,skill: int):
 
 func train_fortnight():
 	ensure_training()
+	if is_retired(0): return
 	for week in range(2):
 		var skill=int(data.training_focus[week])
 		if skill<0 or skill>=11: continue
 		var level=int(player(0).skills[skill])
-		var chance=clampf(0.94-float(level)*0.0075,0.12,0.90)
+		var chance=clampf((0.94-float(level)*0.0075)*training_age_factor(0,skill),0.025,0.90)
 		var gain=1 if level<100 and rng.randf()<chance else 0
 		player(0).skills[skill]=mini(100,level+gain)
 		var report="%s: %d → %d" % [SKILL_NAMES[skill],level,level+gain] if gain>0 else SKILL_NAMES[skill]+(": already at maximum" if level==100 else ": no improvement")
@@ -125,6 +127,7 @@ func create_player(player_name: String, ratings: Array):
 		for j in range(8):
 			data.ledger.append({"id":i+1,"points":int(historical/8),"turn":-rng.randi_range(0,51)})
 	ensure_training()
+	ensure_longevity()
 	save_career()
 
 func season() -> int:
@@ -162,6 +165,7 @@ func rankings(one_year: bool = false) -> Array:
 			var id = int(entry.id)
 			totals[id] = int(totals.get(id,0))+int(entry.points)
 	for i in range(data.players.size()):
+		if is_retired(i): continue
 		result.append({"id":i,"points":int(totals.get(i,0))})
 	result.sort_custom(func(a,b): return a.points>b.points if a.points!=b.points else a.id<b.id)
 	return result
@@ -173,20 +177,20 @@ func event_kind(e: Dictionary) -> String:
 	return str(e.get("kind","Ranking"))
 
 func age_of(id: int) -> int:
-	return int(player(id).age)+season()-1
+	return age_at(id,int(data.turn))
 
 func eligible_field(e: Dictionary) -> Array:
 	var n = int(e.get("field",128))
 	var rule = str(e.get("entry","open"))
 	var result: Array = []
 	if rule=="open":
-		result.append(0)
+		if not is_retired(0): result.append(0)
 		for item in rankings():
 			if int(item.id)!=0 and result.size()<n: result.append(int(item.id))
 		return result
 	if rule=="champions":
 		for item in data.get("champions",[]):
-			if int(data.turn)-int(item.turn)<26 and not result.has(int(item.id)): result.append(int(item.id))
+			if int(data.turn)-int(item.turn)<26 and not is_retired(int(item.id)) and not result.has(int(item.id)): result.append(int(item.id))
 		if result.size()>n: result.resize(n)
 	for item in rankings(rule=="season"):
 		var id = int(item.id)
@@ -206,7 +210,7 @@ func eligibility(e: Dictionary) -> String:
 		_: return "Top %d by world rank (simulated invitation)" % e.field
 
 func can_enter() -> bool:
-	if active_event(): return false
+	if active_event() or is_retired(0): return false
 	var e = event_at(int(data.turn))
 	return not e.is_empty() and int(data.turn)==int(e.absolute_start) and not data.events_done.has(event_key(e)) and eligible_field(e).has(0)
 
@@ -286,6 +290,7 @@ func advance() -> bool:
 		play_skipped_event(e)
 	train_fortnight()
 	data.turn = int(data.turn)+1
+	if local_turn()==1: annual_development()
 	save_career()
 	return true
 
@@ -302,6 +307,10 @@ func npc_winner(a: int,b: int) -> int:
 
 func award(id: int,round_index: int,event: Dictionary):
 	if id<0: return
+	if id!=0: note_competition(id,int(event.absolute_start))
+	if round_index==7:
+		var p=player(id)
+		p["oldest_title_age"]=maxi(int(p.get("oldest_title_age",0)),age_at(id,int(event.absolute_start)))
 	if event_kind(event)=="Ranking":
 		var pts = POINTS[round_index]*(2 if event.major else 1)
 		data.ledger.append({"id":id,"points":pts,"turn":int(event.absolute_start)})
@@ -315,6 +324,8 @@ func complete_match(won: bool, our_frames: int, their_frames: int, high_break: i
 	var e: Dictionary = data.event
 	var r = int(e.round)
 	var opp = opponent_id()
+	note_competition(0,int(data.turn))
+	note_competition(opp,int(data.turn))
 	data.history.append({"event":e.info.name,"round":ROUND_NAMES[r],"opponent":player(opp).name,"us":our_frames,"them":their_frames,"turn":int(data.turn),"break":high_break})
 	var key = "wins" if won else "losses"
 	data[key] = int(data[key])+1
@@ -366,3 +377,141 @@ func play_skipped_event(e: Dictionary):
 			next.append(w)
 		draw = next
 	award(int(draw[0]),7,e)
+
+# All players have individual age curves. No age cutoff for any competition.
+func ensure_longevity():
+	var migrating=not data.has("longevity_version")
+	for p in data.players:
+		if not p.has("debut_turn"): p["debut_turn"]=1
+		if not p.has("retired"): p["retired"]=false
+		if not p.has("ageing"):
+			var prng=RandomNumberGenerator.new()
+			prng.seed=7919+int(p.id)*104729+int(p.age)*31
+			p["ageing"]={"peak_shift":prng.randi_range(-5,10),"resilience":prng.randf_range(0.45,1.55)}
+		for key in ["first_competition","last_competition","oldest_title_age","retired_turn","comebacks"]:
+			if not p.has(key): p[key]=0
+	if not data.has("longevity_log"): data["longevity_log"]=[]
+	if not data.has("last_ageing_season"): data["last_ageing_season"]=season()
+	if migrating:
+		for entry in data.ledger:
+			if int(entry.turn)>0 and int(entry.id)!=0: note_competition(int(entry.id),int(entry.turn))
+		for h in data.history: note_competition(0,int(h.turn))
+		for c in data.champions:
+			var p=player(int(c.id))
+			p["oldest_title_age"]=maxi(int(p.oldest_title_age),age_at(int(c.id),int(c.turn)))
+		data["longevity_version"]=1
+
+func age_at(id:int,turn:int)->int:
+	var p=player(id)
+	var debut=int(p.get("debut_turn",1))
+	return int(p.age)+maxi(0,int((turn-1)/26)-int((debut-1)/26))
+
+func is_retired(id:int)->bool:
+	return bool(player(id).get("retired",false))
+
+func note_competition(id:int,turn:int):
+	if turn<1: return
+	var p=player(id)
+	var first=int(p.get("first_competition",0))
+	p["first_competition"]=turn if first==0 else mini(first,turn)
+	p["last_competition"]=maxi(int(p.get("last_competition",0)),turn)
+
+func career_span(id:int)->float:
+	var p=player(id)
+	var first=int(p.get("first_competition",0))
+	if first==0: return 0.0
+	return maxf(0.0,float(int(p.get("last_competition",first))-first)/26.0)
+
+func oldest_competition_age(id:int)->int:
+	var last=int(player(id).get("last_competition",0))
+	return age_at(id,last) if last>0 else 0
+
+func longevity_records()->Array:
+	var records:Array=[]
+	for p in data.players:
+		var id=int(p.id)
+		if int(p.get("first_competition",0))>0:
+			records.append({"id":id,"span":career_span(id),"oldest":oldest_competition_age(id),"oldest_title":int(p.get("oldest_title_age",0))})
+	records.sort_custom(func(a,b): return a.span>b.span if a.span!=b.span else a.id<b.id)
+	return records
+
+func add_longevity_log(message:String):
+	data.longevity_log.append({"turn":int(data.turn),"text":message})
+
+func set_retired(id:int,retire:bool)->bool:
+	if is_retired(id)==retire or active_event(): return false
+	var p=player(id)
+	p["retired"]=retire
+	if retire:
+		p["retired_turn"]=int(data.turn)
+		add_longevity_log("%s retired at age %d." % [p.name,age_of(id)])
+	else:
+		p["retired_turn"]=0
+		p["comebacks"]=int(p.comebacks)+1
+		add_longevity_log("%s returned to competition at age %d." % [p.name,age_of(id)])
+	if id==0: save_career()
+	return true
+
+func training_age_factor(id:int,skill:int)->float:
+	var p=player(id)
+	var adjusted=float(age_of(id))-float(p.ageing.peak_shift)
+	var physical=skill in [0,4,5,6]
+	var mental=skill in [7,8,9,10]
+	var onset=36.0 if physical else (56.0 if mental else 44.0)
+	if adjusted<25.0: return 1.15
+	return clampf(1.0-maxf(0.0,adjusted-onset)*0.019*float(p.ageing.resilience),0.15,1.0)
+
+func develop_player(id:int):
+	var p=player(id)
+	var adjusted=float(age_of(id))-float(p.ageing.peak_shift)
+	var resilience=float(p.ageing.resilience)
+	for i in range(11):
+		var physical=i in [0,4,5,6]
+		var mental=i in [7,8,9,10]
+		var onset=36.0 if physical else (56.0 if mental else 44.0)
+		var level=int(p.skills[i])
+		var delta=0
+		if id!=0 and not is_retired(id) and adjusted<28.0:
+			var growth=clampf((28.0-adjusted)*0.12*(1.0-float(level)/115.0),0.0,3.0)
+			delta=int(growth)+(1 if rng.randf()<fmod(growth,1.0) else 0)
+		elif id!=0 and not is_retired(id) and mental and adjusted<onset:
+			if rng.randf()<0.22: delta=1
+		if adjusted>onset:
+			var rate=minf(4.0,(adjusted-onset)*(0.053 if physical else (0.032 if mental else 0.043))*resilience)
+			delta-=int(rate)+(1 if rng.randf()<fmod(rate,1.0) else 0)
+		p.skills[i]=clampi(level+delta,1,100)
+
+func add_prospect():
+	var first=["Jack","Oliver","Ethan","Ryan","Liam","Daniel","Alex","Thomas","Callum","Ben","Luke","Noah","Adam","George","Harry","Jamie","Isaac","Jacob","Leo","Max","Sam","Nathan","Dylan","Owen"]
+	var last=["Bennett","Clarke","Davies","Foster","Evans","Hughes","Morgan","Reed","Shaw","Turner","Wright","Wilson","Scott","Taylor","Baker","Cooper","Morris","Walker","Ward","Hill"]
+	var names:Dictionary={}
+	for p in data.players: names[p.name]=true
+	var id=data.players.size()
+	var n="%s %s" % [first[rng.randi_range(0,first.size()-1)],last[rng.randi_range(0,last.size()-1)]]
+	if names.has(n): n+=" "+str(id)
+	var skills:Array=[]
+	var talent=rng.randf_range(48.0,78.0)
+	for i in range(11): skills.append(clampi(roundi(rng.randfn(talent,9.0)),25,95))
+	data.players.append({"id":id,"name":n,"age":rng.randi_range(16,21),"skills":skills,"debut_turn":int(data.turn),"retired":false,"ageing":{"peak_shift":rng.randi_range(-5,10),"resilience":rng.randf_range(0.45,1.55)},"first_competition":0,"last_competition":0,"oldest_title_age":0,"retired_turn":0,"comebacks":0})
+	add_longevity_log("%s, age %d, joins the tour." % [n,age_of(id)])
+
+func annual_development():
+	ensure_longevity()
+	if int(data.last_ageing_season)>=season(): return
+	data.last_ageing_season=season()
+	var active_count=0
+	for p in data.players:
+		var id=int(p.id)
+		develop_player(id)
+		if id!=0:
+			var adjusted=float(age_of(id))-float(p.ageing.peak_shift)
+			if not is_retired(id):
+				var chance=clampf(maxf(0.0,adjusted-43.0)*0.009*float(p.ageing.resilience)+maxf(0.0,55.0-average(id))*0.006,0.0,0.65)
+				if rng.randf()<chance: set_retired(id,true)
+			elif int(data.turn)-int(p.retired_turn)>=26 and average(id)>38.0 and rng.randf()<0.035:
+				set_retired(id,false)
+		if not is_retired(id): active_count+=1
+	# Keep the tour populated without recycling identities or deleting records.
+	while active_count<129:
+		add_prospect()
+		active_count+=1
