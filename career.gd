@@ -487,7 +487,7 @@ func show_origin_setup():
 func show_origins():
 	tab="Origins"
 	var d:Dictionary=CareerState.origin_draft
-	if d.is_empty(): show_saves(); return
+	if CareerState.exists() or d.is_empty(): show_saves(); return
 	clear_screen("ORIGINS","%s • Age %d • Q School at %d" % [d.name,Origins.age_now(d),int(d.entry_age)])
 	var progress=ProgressBar.new()
 	progress.max_value=d.ages.size()

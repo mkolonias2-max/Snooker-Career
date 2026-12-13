@@ -137,8 +137,8 @@ func create_player(player_name: String, ratings: Array, through_q_school:bool=fa
 	player(0)["tour_member"]=not through_q_school
 	if not origin.is_empty():
 		data["origins"]=origin.duplicate(true)
-		var trait:Dictionary=origin.traits
-		player(0).ageing.resilience=clampf(float(player(0).ageing.resilience)*(1.3-float(trait.resilience)/140.0),0.35,1.7)
+		var origin_traits:Dictionary=origin.traits
+		player(0).ageing.resilience=clampf(float(player(0).ageing.resilience)*(1.3-float(origin_traits.resilience)/140.0),0.35,1.7)
 	save_career()
 
 func season() -> int:
@@ -642,17 +642,17 @@ func begin_origin(n:String,entry_age:int)->bool:
 	return true
 
 func origin_choose(index:int)->bool:
-	if origin_draft.is_empty() or not Origins.choose(origin_draft,index): return false
+	if exists() or origin_draft.is_empty() or not Origins.choose(origin_draft,index): return false
 	save_origin()
 	return true
 
 func origin_memory(value:int)->bool:
-	if origin_draft.is_empty() or not Origins.memory_press(origin_draft,value): return false
+	if exists() or origin_draft.is_empty() or not Origins.memory_press(origin_draft,value): return false
 	save_origin()
 	return true
 
 func origin_mini(score:int)->bool:
-	if origin_draft.is_empty() or not Origins.finish_mini(origin_draft,score): return false
+	if exists() or origin_draft.is_empty() or not Origins.finish_mini(origin_draft,score): return false
 	save_origin()
 	return true
 

@@ -55,15 +55,15 @@ static func choose(d:Dictionary,index:int)->bool:
 	var event=event_for(d)
 	var choice:Array=event[3+index]
 	var rng=random_for(d)
-	var trait:String=choice[2]
-	var chance=clampf(0.65+float(int(d.traits[trait])-55)*0.004+float(int(d.background)-1)*0.045,0.35,0.85)
+	var trait_key:String=choice[2]
+	var chance=clampf(0.65+float(int(d.traits[trait_key])-55)*0.004+float(int(d.background)-1)*0.045,0.35,0.85)
 	var success=rng.randf()<chance
 	var exceptional=success and rng.randf()<0.18
 	var gain=5 if exceptional else (3 if success else 1)
 	for skill in choice[1]:
 		var k=int(skill)
 		d.skills[k]=mini(100,int(d.skills[k])+gain)
-	d.traits[trait]=mini(100,int(d.traits[trait])+(3 if success else 1))
+	d.traits[trait_key]=mini(100,int(d.traits[trait_key])+(3 if success else 1))
 	var result="A breakthrough!" if exceptional else ("You make good progress." if success else "It is harder than expected, but you learn from it.")
 	d.history.append({"age":age_now(d),"title":event[1],"choice":choice[0],"result":result,"gain":gain})
 	d.used.append(int(d.event))
@@ -98,8 +98,8 @@ static func finish_mini(d:Dictionary,score:int)->bool:
 	var gain=0 if score<25 else (1 if score<60 else (2 if score<85 else 3))
 	var skills=[2,4] if kind=="timing" else ([8,9] if kind=="memory" else [0,3])
 	for k in skills: d.skills[k]=mini(100,int(d.skills[k])+gain)
-	var trait="focus" if kind=="memory" else "coordination"
-	d.traits[trait]=mini(100,int(d.traits[trait])+gain)
+	var trait_key="focus" if kind=="memory" else "coordination"
+	d.traits[trait_key]=mini(100,int(d.traits[trait_key])+gain)
 	d.history.append({"age":int(d.ages[maxi(0,int(d.step)-1)]),"title":kind.capitalize()+" challenge","choice":"Mini-game","result":"Score: %d / 100"%score,"gain":gain})
 	d.mini={}
 	prepare(d)

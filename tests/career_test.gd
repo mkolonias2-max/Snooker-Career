@@ -267,5 +267,6 @@ func verify_origins(s):
 	check(s.player(0).skills==expected and s.age_of(0)==17 and not s.is_pro(0),"Origins attributes and amateur status transferred")
 	check(s.can_enter_q_school() and s.data.has("origins"),"Q School and permanent life story available")
 	check(s.origin_slot(3).is_empty(),"Completed draft removed")
+	check(not s.origin_mini(100) and not s.origin_memory(1),"Origins mini-games unavailable after career begins")
 	s.load_career()
 	check(s.data.has("origins") and s.can_enter_q_school(),"Life story persists in career save")
