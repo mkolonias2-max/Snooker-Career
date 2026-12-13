@@ -333,12 +333,14 @@ func verify_instant_result(s):
 	check(wins>1750 and wins<1950,"Seeded simulation respects lead, without eliminating comebacks")
 	check(I.simulate([16,8],17,0.5,true,1.0,rng)==[17,8],"Live frame clinches match")
 	s.create_player("Instant test",[80,80,80,80,80,80,80,80,80,80,80])
-	s.data.turn=23
 	var event=s.event_at(23)
+	s.data.turn=s.round_turn(event,6)
 	s.data.event={"info":event,"draw":[0,1],"round":6,"results":[]}
+	check(s.can_play(),"World final test starts in its scheduled fortnight")
 	s.match_requested=true
 	var scene=load("res://Main.tscn").instantiate()
 	root.add_child(scene)
+	check(scene.career_match and scene.target_frames==18,"World final opens as career best of 35")
 	scene.frames=[13,8]
 	scene.between_frames=true
 	scene.high_break=[104,72]
