@@ -47,10 +47,19 @@ var overhead = false
 var force_safety = false
 var messages: Array[String] = []
 var seed_value = 0
+var career_match = false
+var career_skills: Array = []
+var career_names = ["You","Opponent"]
+var return_button: Button
 
 func _ready():
 	seed_value = int(Time.get_unix_time_from_system())
 	sim.rng.seed = seed_value
+	career_match = CareerState.match_requested and CareerState.can_play()
+	if career_match:
+		var opponent = CareerState.player(CareerState.opponent_id())
+		career_skills = [CareerState.player(0).skills,opponent.skills]
+		career_names = [CareerState.player(0).name,opponent.name]
 	make_world()
 	make_ui()
 	start_match()
@@ -161,12 +170,17 @@ func make_ui():
 	var settings = HBoxContainer.new()
 	settings.alignment = BoxContainer.ALIGNMENT_CENTER
 	topcol.add_child(settings)
-	label(settings,"YOU",18)
-	player_select = option(settings,NAMES,1)
-	label(settings,"VS",18)
-	opponent_select = option(settings,NAMES,2)
-	length_select = option(settings,["Bo3","Bo5","Bo7","Bo9"],1)
-	button(settings,"New match",start_match)
+	if career_match:
+		label(settings,CareerState.data.event.info.name+"  •  "+CareerState.ROUND_NAMES[int(CareerState.data.event.round)],22)
+		return_button = button(settings,"Return to career",func(): get_tree().change_scene_to_file("res://Career.tscn"))
+		return_button.disabled = true
+	else:
+		label(settings,"YOU",18)
+		player_select = option(settings,NAMES,1)
+		label(settings,"VS",18)
+		opponent_select = option(settings,NAMES,2)
+		length_select = option(settings,["Bo3","Bo5","Bo7","Bo9"],1)
+		button(settings,"New match",start_match)
 	score_label = label(topcol,"",28)
 	score_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	status_label = label(topcol,"",18)
@@ -196,8 +210,11 @@ func make_ui():
 	skill_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 
 func start_match():
-	selected = [player_select.selected,opponent_select.selected]
-	target_frames = length_select.selected+2
+	if career_match:
+		target_frames = int((CareerState.best_of()+1)/2)
+	else:
+		selected = [player_select.selected,opponent_select.selected]
+		target_frames = length_select.selected+2
 	frames = [0,0]
 	high_break = [0,0]
 	match_over = false
@@ -234,7 +251,7 @@ func begin_frame():
 	update_score()
 
 func who(i: int) -> String:
-	return "You" if i==0 else "Opponent"
+	return career_names[i] if career_match else ("You" if i==0 else "Opponent")
 
 func say(s: String):
 	messages.append(s)
@@ -249,10 +266,10 @@ func sync_meshes():
 		meshes[i].position = Vector3(b.p.x,Sim.R,b.p.y)
 
 func update_score():
-	score_label.text = "YOU  %d   [%d – %d]   %d  OPPONENT" % [scores[0],frames[0],frames[1],scores[1]]
+	score_label.text = "%s  %d   [%d – %d]   %d  %s" % [who(0),scores[0],frames[0],frames[1],scores[1],who(1)]
 	var target = "colour" if phase==0 else BALL_NAMES[phase]
 	status_label.text = "Best of %d   •   %s   •   %s on   •   Break %d   •   %d reds" % [target_frames*2-1,who(active),target,current_break,sim.reds()]
-	skill_label.text = "%s vs %s   |   Highest breaks %d / %d" % [NAMES[selected[0]],NAMES[selected[1]],high_break[0],high_break[1]]
+	skill_label.text = "%s vs %s   |   Highest breaks %d / %d" % [who(0) if career_match else NAMES[selected[0]],who(1) if career_match else NAMES[selected[1]],high_break[0],high_break[1]]
 	shot_button.disabled = shot_in_progress or match_over
 	safety_button.disabled = shot_in_progress or between_frames or match_over or active!=0
 
@@ -281,7 +298,7 @@ func next_shot():
 	if legal.is_empty():
 		finish_frame()
 		return
-	var skills: Array = SKILLS[selected[active]]
+	var skills: Array = career_skills[active] if career_match else SKILLS[selected[active]]
 	var plan = sim.plan(legal,skills,force_safety or shot_count==0)
 	force_safety = false
 	nominated = sim.balls[plan.i].value
@@ -380,5 +397,8 @@ func finish_frame():
 		automatic = false
 		mode_button.text = "Play"
 		say("MATCH: %s wins %d–%d." % [who(winner),frames[winner],frames[1-winner]])
+		if career_match:
+			CareerState.complete_match(winner==0,frames[0],frames[1],high_break[0])
+			return_button.disabled = false
 	sync_meshes()
 	update_score()
