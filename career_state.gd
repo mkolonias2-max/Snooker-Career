@@ -6,6 +6,10 @@ const Roster = preload("res://real_roster.gd")
 const Origins = preload("res://origins.gd")
 const ROUND_NAMES = ["Last 128","Last 64","Last 32","Last 16","Quarter-final","Semi-final","Final"]
 const POINTS = [360,600,1000,1600,2500,4000,6000,10000]
+const PLANS=["Adaptive","Entertainer","Grinder","Break Builder","Counterattacker","Percentage Player","Snooker Specialist"]
+const COACHES=["None","Technique","Break building","Tactics","Mental game"]
+const AGENTS=["Self-managed","Independent agent","Elite agency"]
+const FACILITIES=["Local club","Dedicated practice room","Elite academy"]
 # Official 2026/27 event roster; compressed game dates, estimated prize tables.
 const CALENDAR = [
 	{"name":"Championship League (Ranking)","start":1,"duration":2,"kind":"Ranking","field":128,"entry":"open","prize":33000,"formats":[5,5,5,5,5,5,5],"major":false},
@@ -79,6 +83,7 @@ func load_career():
 	if data.has("rng_state"): rng.state=int(str(data.rng_state))
 	ensure_longevity()
 	ensure_q_school()
+	ensure_career_systems()
 
 func save_career():
 	if not exists(): return
@@ -111,10 +116,16 @@ func train_fortnight():
 		var skill=int(data.training_focus[week])
 		if skill<0 or skill>=11: continue
 		var level=int(player(0).skills[skill])
-		var chance=clampf((0.94-float(level)*0.0075)*training_age_factor(0,skill)*origin_training_factor(),0.025,0.90)
-		var gain=1 if level<100 and rng.randf()<chance else 0
-		player(0).skills[skill]=mini(100,level+gain)
-		var report="%s: %d → %d" % [SKILL_NAMES[skill],level,level+gain] if gain>0 else SKILL_NAMES[skill]+(": already at maximum" if level==100 else ": no improvement")
+		var ceiling=int(player(0).potential[skill])
+		var chance=clampf((0.94-float(level)*0.0075)*training_age_factor(0,skill)*origin_training_factor()*training_support(skill),0.025,0.95)
+		var gain=1 if level<ceiling and rng.randf()<chance else 0
+		if level>=ceiling and ceiling<100 and rng.randf()<0.008*training_support(skill):
+			player(0).potential[skill]=ceiling+1
+			gain=1
+			add_news("%s makes a breakthrough in %s." % [player(0).name,SKILL_NAMES[skill]])
+		player(0).skills[skill]=mini(int(player(0).potential[skill]),level+gain)
+		player(0).fatigue=clampi(int(player(0).fatigue)+2,0,100)
+		var report="%s: %d → %d" % [SKILL_NAMES[skill],level,level+gain] if gain>0 else SKILL_NAMES[skill]+(": already at maximum" if level>=ceiling else ": no improvement")
 		data.training_log.append({"turn":int(data.turn),"week":week+1,"text":report})
 	while data.training_log.size()>104: data.training_log.pop_front()
 
@@ -135,6 +146,7 @@ func create_player(player_name: String, ratings: Array, through_q_school:bool=fa
 	ensure_longevity()
 	ensure_q_school()
 	player(0)["tour_member"]=not through_q_school
+	ensure_career_systems()
 	if not origin.is_empty():
 		data["origins"]=origin.duplicate(true)
 		var origin_traits:Dictionary=origin.traits
@@ -265,6 +277,7 @@ func enter_event() -> bool:
 	var e = event_at(int(data.turn))
 	var draw = new_draw(e,true)
 	data.event = {"info":e,"draw":draw,"round":initial_round(draw.size()),"results":[]}
+	charge_event(e)
 	# A seeded bye needs no match or player input.
 	while active_event() and opponent_id()==-1:
 		resolve_round(true,false)
@@ -304,8 +317,12 @@ func advance() -> bool:
 		data.events_done[event_key(e)] = "Skipped" if eligible_field(e).has(0) else "Not qualified"
 		play_skipped_event(e)
 	train_fortnight()
+	settle_fortnight()
 	data.turn = int(data.turn)+1
-	if local_turn()==1: annual_development()
+	if local_turn()==1:
+		review_tour_cards()
+		annual_development()
+		ensure_career_systems()
 	save_career()
 	return true
 
@@ -317,7 +334,7 @@ func average(id: int) -> float:
 func npc_winner(a: int,b: int) -> int:
 	if a<0: return b
 	if b<0: return a
-	var probability = clampf(0.5+(average(a)-average(b))*0.013,0.12,0.88)
+	var probability = clampf(0.5+(competitive_rating(a)-competitive_rating(b))*0.013,0.12,0.88)
 	return a if rng.randf()<probability else b
 
 func award(id: int,round_index: int,event: Dictionary):
@@ -327,14 +344,25 @@ func award(id: int,round_index: int,event: Dictionary):
 		var p=player(id)
 		p["oldest_title_age"]=maxi(int(p.get("oldest_title_age",0)),age_at(id,int(event.get("absolute_start",data.turn))))
 	if event_kind(event)=="Ranking":
-		var pts = POINTS[round_index]*(2 if event.major else 1)
+		var pts = prize_for(event,round_index)
 		data.ledger.append({"id":id,"points":pts,"turn":int(event.get("absolute_start",data.turn))})
+	var prize=prize_for(event,round_index)
+	var p=player(id)
+	p.stats.earnings=int(p.stats.earnings)+prize
 	if id==0:
-		data.earnings = int(data.get("earnings",0))+roundi(float(event.get("prize",100000))*float(POINTS[round_index])/10000.0)
+		data.earnings = int(data.get("earnings",0))+prize
+		cash_entry(prize,"Prize money — "+str(event.name))
+		var commission=roundi(prize*agent_rate())
+		if commission>0: cash_entry(-commission,"Agent commission")
+	if round_index==7:
+		p.stats.titles=int(p.stats.titles)+1
+		if event_kind(event)=="Ranking": p.stats.ranking_titles=int(p.stats.ranking_titles)+1
+		if str(event.name) in ["Masters","UK Championship","World Championship"]: p.stats.triple_crown=int(p.stats.triple_crown)+1
+		add_news("%s wins the %s." % [p.name,event.name])
 	if round_index==7 and event_kind(event)!="Seniors":
 		data.champions.append({"id":id,"turn":int(event.get("absolute_start",data.turn))})
 
-func complete_match(won: bool, our_frames: int, their_frames: int, high_break: int):
+func complete_match(won: bool, our_frames: int, their_frames: int, high_break: int,details:Dictionary={}):
 	if not active_event() or opponent_id()<0 or not can_play(): return
 	var e: Dictionary = data.event
 	if event_kind(e.info)=="Qualification":
@@ -345,6 +373,7 @@ func complete_match(won: bool, our_frames: int, their_frames: int, high_break: i
 	note_competition(0,int(data.turn))
 	note_competition(opp,int(data.turn))
 	data.history.append({"event":e.info.name,"round":ROUND_NAMES[r],"opponent":player(opp).name,"us":our_frames,"them":their_frames,"turn":int(data.turn),"break":high_break})
+	record_result(0,opp,our_frames,their_frames,e.info,r,details,high_break)
 	var key = "wins" if won else "losses"
 	data[key] = int(data[key])+1
 	resolve_round(won,true)
@@ -363,6 +392,7 @@ func resolve_round(won: bool, played: bool):
 		var b = int(previous[i+1])
 		var w = (0 if won else opp) if a==0 or b==0 else npc_winner(a,b)
 		var loser = b if w==a else a
+		if a>0 and b>0: record_npc_match(a,b,w,e.info,r)
 		award(loser,r,e.info)
 		next.append(w)
 		e.results.append({"round":r,"winner":w,"loser":loser})
@@ -376,6 +406,7 @@ func resolve_round(won: bool, played: bool):
 				var a = int(next[i])
 				var b = int(next[i+1])
 				var w = npc_winner(a,b)
+				if a>=0 and b>=0: record_npc_match(a,b,w,e.info,future)
 				award(b if w==a else a,future,e.info)
 				later.append(w)
 			next = later
@@ -391,6 +422,7 @@ func play_skipped_event(e: Dictionary):
 			var a = int(draw[i])
 			var b = int(draw[i+1])
 			var w = npc_winner(a,b)
+			if a>=0 and b>=0: record_npc_match(a,b,w,e,r)
 			award(b if w==a else a,r,e)
 			next.append(w)
 		draw = next
@@ -466,7 +498,9 @@ func set_retired(id:int,retire:bool)->bool:
 	else:
 		p["retired_turn"]=0
 		p["comebacks"]=int(p.comebacks)+1
-		if id==0: p["tour_member"]=false
+		if id==0:
+			p["tour_member"]=false
+			p["card_until"]=0
 		add_longevity_log("%s returned to competition at age %d." % [p.name,age_of(id)])
 	if id==0: save_career()
 	return true
@@ -498,7 +532,7 @@ func develop_player(id:int):
 		if adjusted>onset:
 			var rate=minf(4.0,(adjusted-onset)*(0.053 if physical else (0.032 if mental else 0.043))*resilience)
 			delta-=int(rate)+(1 if rng.randf()<fmod(rate,1.0) else 0)
-		p.skills[i]=clampi(level+delta,1,100)
+		p.skills[i]=clampi(level+delta,1,int(p.get("potential",[100,100,100,100,100,100,100,100,100,100,100])[i]))
 
 func add_prospect(amateur:bool=false):
 	var first=["Jack","Oliver","Ethan","Ryan","Liam","Daniel","Alex","Thomas","Callum","Ben","Luke","Noah","Adam","George","Harry","Jamie","Isaac","Jacob","Leo","Max","Sam","Nathan","Dylan","Owen"]
@@ -513,6 +547,7 @@ func add_prospect(amateur:bool=false):
 	for i in range(11): skills.append(clampi(roundi(rng.randfn(talent,9.0)),25,95))
 	data.players.append({"id":id,"name":n,"age":rng.randi_range(16,55) if amateur and rng.randf()<0.45 else rng.randi_range(16,21),"skills":skills,"debut_turn":int(data.turn),"retired":false,"ageing":{"peak_shift":rng.randi_range(-5,10),"resilience":rng.randf_range(0.45,1.55)},"first_competition":0,"last_competition":0,"oldest_title_age":0,"retired_turn":0,"comebacks":0})
 	player(id)["tour_member"]=not amateur
+	ensure_player_systems(player(id))
 	if not amateur: add_longevity_log("%s, age %d, joins the tour." % [n,age_of(id)])
 
 func annual_development():
@@ -596,6 +631,7 @@ func complete_q_school(won:bool,our_frames:int,their_frames:int,high_break:int):
 	else:
 		if won:
 			player(0)["tour_member"]=true
+			player(0)["card_until"]=season()+1
 			q.last_result="Professional tour card earned"
 			add_longevity_log("%s qualified through Q School at age %d." % [player(0).name,age_of(0)])
 		else:
@@ -665,3 +701,185 @@ func finish_origin()->bool:
 		if FileAccess.file_exists(path): DirAccess.remove_absolute(ProjectSettings.globalize_path(path))
 	origin_draft={}
 	return true
+
+func ensure_player_systems(p:Dictionary):
+	if not p.has("potential"):
+		var prng=RandomNumberGenerator.new()
+		prng.seed=123457+int(p.id)*617
+		var potentials:Array=[]
+		for level in p.skills: potentials.append(mini(100,int(level)+prng.randi_range(10,33)))
+		p["potential"]=potentials
+		p["learning_speed"]=prng.randf_range(0.82,1.18)
+		p["plan"]=0 if int(p.id)==0 else prng.randi_range(0,PLANS.size()-1)
+	for key in ["form","confidence","fatigue"]:
+		if not p.has(key): p[key]=0
+	if not p.has("card_until"): p["card_until"]=season()+1
+	if not p.has("stats"): p["stats"]={"wins":0,"losses":0,"frames_won":0,"frames_lost":0,"deciders_won":0,"deciders_lost":0,"centuries":0,"maximums":0,"highest":0,"pots":0,"attempts":0,"long_pots":0,"long_attempts":0,"safeties":0,"safety_attempts":0,"earnings":0,"titles":0,"ranking_titles":0,"triple_crown":0,"best_rank":0}
+	if not p.has("rivals"): p["rivals"]={}
+
+func ensure_career_systems():
+	for p in data.players: ensure_player_systems(p)
+	if not data.has("finance"):
+		data["finance"]={"cash":5000+int(data.get("earnings",0)),"entries":[],"coach":0,"agent":0,"facility":0,"partner":false,"sponsor":0,"equipment":0}
+	if not data.has("news"): data["news"]=[]
+	if not data.has("match_archive"): data["match_archive"]=[]
+	if not data.has("season_archive"): data["season_archive"]=[]
+	if not data.has("ranking_money_version"):
+		# Historic seeded amounts are retained as estimated ranking earnings.
+		data["ranking_money_version"]=1
+
+func prize_for(event:Dictionary,round_index:int)->int:
+	return roundi(float(event.get("prize",100000))*float(POINTS[clampi(round_index,0,7)])/10000.0)
+
+func add_news(message:String):
+	data.news.append({"turn":int(data.turn),"text":message})
+	while data.news.size()>300: data.news.pop_front()
+
+func cash_entry(amount:int,reason:String):
+	data.finance.cash=int(data.finance.cash)+amount
+	data.finance.entries.append({"turn":int(data.turn),"amount":amount,"reason":reason})
+	while data.finance.entries.size()>250: data.finance.entries.pop_front()
+
+func agent_rate()->float:
+	return [0.0,0.08,0.15][int(data.finance.agent)]
+
+func set_management(key:String,value:int):
+	var limits={"coach":4,"agent":2,"facility":2,"equipment":2,"partner":1}
+	if not limits.has(key) or value<0 or value>int(limits[key]): return
+	if key=="equipment" and value>int(data.finance.equipment):
+		var cost=350*(value-int(data.finance.equipment))
+		if int(data.finance.cash)<cost: return
+		cash_entry(-cost,"Equipment upgrade")
+	data.finance[key]=bool(value) if key=="partner" else value
+	save_career()
+
+func charge_event(event:Dictionary):
+	var overseas=str(event.name) in ["Shanghai Masters","China Open","Wuhan Open","Shenzhen Open","International Championship","German Masters","World Open"]
+	cash_entry(-950 if overseas else -220,"Travel and accommodation — "+str(event.name))
+	player(0).fatigue=clampi(int(player(0).fatigue)+(12 if overseas else 5),0,100)
+
+func training_support(skill:int)->float:
+	var f:Dictionary=data.finance
+	var coach=int(f.coach)
+	var groups=[[],[0,4,5,6],[1,2,3,10],[3,7,8],[8,9,10]]
+	var bonus=0.25 if skill in groups[coach] else 0.0
+	return float(player(0).learning_speed)*(1.0+bonus+float(f.facility)*0.12+(0.10 if bool(f.partner) else 0.0)+float(f.equipment)*0.04)*clampf(1.0-float(player(0).fatigue)*0.006,0.4,1.0)
+
+func settle_fortnight():
+	var f:Dictionary=data.finance
+	var p=player(0)
+	if not is_retired(0):
+		var costs=90+[0,180,180,180,180][int(f.coach)]+[0,100,280][int(f.facility)]+(55 if bool(f.partner) else 0)
+		cash_entry(-costs,"Living and practice costs")
+		if is_pro(0):
+			var rank=world_rank(0)
+			var sponsor=0 if rank>96 else (100 if rank>64 else (300 if rank>32 else (800 if rank>16 else 1700)))
+			sponsor=roundi(sponsor*(1.0+float(f.agent)*0.18))
+			if sponsor>0: cash_entry(sponsor,"Sponsorship income")
+			f.sponsor=sponsor
+			if rank<=32 and local_turn()%6==0: cash_entry(400+rank*5,"Exhibition appearance fee")
+	p.fatigue=maxi(0,int(p.fatigue)-12)
+	for other in data.players:
+		other.form=move_toward(float(other.form),0.0,1.0)
+		other.confidence=move_toward(float(other.confidence),0.0,0.5)
+
+func world_rank(id:int)->int:
+	var list=rankings()
+	for i in range(list.size()):
+		if int(list[i].id)==id: return i+1
+	return 9999
+
+func set_plan(index:int):
+	if index<0 or index>=PLANS.size(): return
+	player(0).plan=index
+	save_career()
+
+func effective_skills(id:int,pressure:bool=false)->Array:
+	var p=player(id)
+	var plan=int(p.plan)
+	var mods=[
+		[0,0,0,0,0,0,0,0,0,0,0],
+		[5,3,-2,-2,0,1,0,-5,-3,0,0],
+		[-3,-3,0,3,0,0,0,5,4,1,2],
+		[0,5,4,-1,1,2,0,-4,0,-2,2],
+		[1,2,1,4,0,0,0,2,2,-2,0],
+		[-2,0,3,2,2,-2,0,2,4,0,1],
+		[-4,-3,0,4,0,2,1,6,2,0,1]]
+	var out:Array=[]
+	for i in range(11):
+		var mood=float(p.form)*0.24+float(p.confidence)*0.13-float(p.fatigue)*0.06
+		if pressure and i in [0,4,8,9,10]: mood+=float(p.confidence)*0.18
+		out.append(clampf(float(p.skills[i])+float(mods[plan][i])+mood,1.0,100.0)/5.0)
+	return out
+
+func competitive_rating(id:int)->float:
+	var p=player(id)
+	return average(id)+float(p.form)*0.24+float(p.confidence)*0.13-float(p.fatigue)*0.06
+
+func record_result(a:int,b:int,fa:int,fb:int,event:Dictionary,round_index:int,details:Dictionary={},high:int=0):
+	if a<0 or b<0: return
+	for id in [a,b]:
+		var p=player(id)
+		var opponent=b if id==a else a
+		var won=(fa>fb) if id==a else (fb>fa)
+		var fwin=fa if id==a else fb
+		var flost=fb if id==a else fa
+		var key="wins" if won else "losses"
+		p.stats[key]=int(p.stats[key])+1
+		p.stats.frames_won=int(p.stats.frames_won)+fwin
+		p.stats.frames_lost=int(p.stats.frames_lost)+flost
+		if absi(fa-fb)==1:
+			var decider="deciders_won" if won else "deciders_lost"
+			p.stats[decider]=int(p.stats[decider])+1
+		p.form=clampi(int(p.form)+(2 if won else -2),-20,20)
+		p.confidence=clampi(int(p.confidence)+(3 if won else -3),-25,25)
+		var h2h=p.rivals.get(str(opponent),{"wins":0,"losses":0})
+		h2h[key]=int(h2h[key])+1
+		p.rivals[str(opponent)]=h2h
+		var rk=world_rank(id) if id==0 else 0
+		if rk>0 and rk<9999 and (int(p.stats.best_rank)==0 or rk<int(p.stats.best_rank)): p.stats.best_rank=rk
+		var ds:Dictionary=details.get(str(id),{})
+		for stat in ["centuries","maximums","pots","attempts","long_pots","long_attempts","safeties","safety_attempts"]:
+			p.stats[stat]=int(p.stats[stat])+int(ds.get(stat,0))
+		p.stats.highest=maxi(int(p.stats.highest),int(ds.get("highest",high if id==a else 0)))
+		note_competition(id,int(data.turn))
+		if id==0:
+			p.fatigue=clampi(int(p.fatigue)+mini(10,fa+fb),0,100)
+			if int(ds.get("maximums",0))>0: cash_entry(5000*int(ds.maximums),"Maximum-break bonus")
+	if a==0 or b==0:
+		add_news("%s beats %s %d–%d at %s." % [player(a if fa>fb else b).name,player(b if fa>fb else a).name,maxi(fa,fb),mini(fa,fb),event.name])
+	data.match_archive.append({"a":a,"b":b,"fa":fa,"fb":fb,"event":event.name,"round":round_index,"turn":int(data.turn),"simulated":details.is_empty()})
+
+func record_npc_match(a:int,b:int,winner:int,event:Dictionary,round_index:int):
+	var formats:Array=event.get("formats",[7,7,7,7,9,11,17])
+	var target=int((int(formats[round_index])+1)/2)
+	var losing=rng.randi_range(0,maxi(0,target-1))
+	record_result(a,b,target if winner==a else losing,target if winner==b else losing,event,round_index)
+
+func fast_match()->bool:
+	if not can_play() or opponent_id()<0 or not data.get("match_snapshot",{}).is_empty(): return false
+	var opponent=opponent_id()
+	var target=int((best_of()+1)/2)
+	var scores=[0,0]
+	while maxi(int(scores[0]),int(scores[1]))<target:
+		var winner=npc_winner(0,opponent)
+		scores[0 if winner==0 else 1]+=1
+	complete_match(scores[0]>scores[1],int(scores[0]),int(scores[1]),0)
+	return true
+
+func review_tour_cards():
+	var list=rankings()
+	var previous=season()-1
+	# Permanent annual snapshots, including all current pros.
+	for i in range(list.size()):
+		var id=int(list[i].id)
+		var p=player(id)
+		var rank=i+1
+		if int(p.stats.best_rank)==0 or rank<int(p.stats.best_rank): p.stats.best_rank=rank
+		data.season_archive.append({"season":previous,"id":id,"rank":rank,"points":int(list[i].points)})
+		if rank<=64:
+			p.card_until=maxi(int(p.card_until),season())
+		elif int(p.card_until)<season():
+			p.tour_member=false
+			add_news("%s loses their tour card and may requalify." % p.name)
+	# Remaining places are filled by the annual development/prospect process.

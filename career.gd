@@ -71,7 +71,7 @@ func clear_screen(title: String, subtitle: String):
 			n.disabled = tab==t
 		var nav2=HBoxContainer.new()
 		header.add_child(nav2)
-		for t in ["Training","History","Saves"]:
+		for t in ["Training","History","Management","Saves"]:
 			var n=btn(nav2,t,func(): navigate(t))
 			n.size_flags_horizontal=Control.SIZE_EXPAND_FILL
 			n.disabled=tab==t
@@ -201,6 +201,7 @@ func navigate(t: String):
 		"Profile": show_profile()
 		"History": show_history()
 		"Training": show_training()
+		"Management": show_management()
 		"Saves": show_saves()
 
 func subtitle() -> String:
@@ -216,10 +217,16 @@ func show_dashboard():
 	for item in CareerState.rankings():
 		if item.id==0: break
 		rank += 1
-	for item in [["WORLD RANK","Retired" if CareerState.is_retired(0) else ("Amateur" if not CareerState.is_pro(0) else "#"+str(rank))],["ROLLING POINTS",str(CareerState.total_points(0))],["MATCH RECORD","%d–%d" % [CareerState.data.wins,CareerState.data.losses]],["AGE",str(CareerState.age_of(0))],["PRIZE EARNINGS","£"+str(CareerState.data.get("earnings",0))]]:
+	for item in [["WORLD RANK","Retired" if CareerState.is_retired(0) else ("Amateur" if not CareerState.is_pro(0) else "#"+str(rank))],["ROLLING POINTS",str(CareerState.total_points(0))],["MATCH RECORD","%d–%d" % [CareerState.data.wins,CareerState.data.losses]],["AGE",str(CareerState.age_of(0))],["PRIZE EARNINGS","£"+str(CareerState.data.get("earnings",0))],["BANK BALANCE","£"+str(CareerState.data.finance.cash)]]:
 		var p = panel(stats)
 		txt(p,item[0],15,Color("a7c7b7"))
 		txt(p,item[1],29)
+	var mood=panel(body)
+	var profile=CareerState.player(0)
+	txt(mood,"FORM %d  •  CONFIDENCE %d  •  FATIGUE %d" % [profile.form,profile.confidence,profile.fatigue],19)
+	txt(mood,"Game plan: "+CareerState.PLANS[int(profile.plan)],18)
+	if CareerState.is_pro(0) and not CareerState.is_retired(0): txt(mood,"Tour card through season %d" % int(profile.card_until),18)
+	btn(mood,"Tactics, coaching and finances",func(): navigate("Management"))
 	var life=panel(body)
 	txt(life,"CAREER LONGEVITY",17,Color("a7c7b7"))
 	txt(life,"%.1f years between first and last competition • %d comeback(s)" % [CareerState.career_span(0),int(CareerState.player(0).comebacks)],19)
@@ -253,6 +260,7 @@ func show_dashboard():
 				CareerState.match_requested = true
 				get_tree().change_scene_to_file("res://Main.tscn")
 			)
+			if CareerState.data.get("match_snapshot",{}).is_empty(): btn(card,"Simulate match (fast)",func(): CareerState.fast_match(); show_dashboard())
 		else:
 			btn(card,"Advance to next fortnight",advance)
 	elif not CareerState.is_pro(0) and not CareerState.is_retired(0):
@@ -323,7 +331,7 @@ func show_rankings():
 		body.add_child(row)
 		var num = txt(row,"%3d" % (i+1),19)
 		num.custom_minimum_size.x = 65
-		var n = txt(row,CareerState.player(item.id).name,20,Color("a7e4ba") if item.id==0 else Color("e2e9e9"))
+		var n = btn(row,CareerState.player(item.id).name,func(): show_tour_profile(int(item.id)))
 		n.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		txt(row,"%d yrs • %d" % [CareerState.age_of(int(item.id)),item.points],20)
 
@@ -347,10 +355,18 @@ func show_profile():
 		bar.custom_minimum_size.y = 22
 		bar.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		r.add_child(bar)
-		txt(r,"%d / 100" % p.skills[i],20)
+		txt(r,"%d / %d" % [p.skills[i],p.potential[i]],20)
 
 func show_history():
 	clear_screen("CAREER HISTORY",subtitle())
+	var summary=panel(body)
+	var st:Dictionary=CareerState.player(0).stats
+	txt(summary,"CAREER STATISTICS",22,Color("a7c7b7"))
+	for key in ["wins","losses","frames_won","frames_lost","centuries","maximums","highest","titles","ranking_titles","triple_crown","deciders_won","deciders_lost","best_rank"]:
+		txt(summary,"%s: %d" % [key.replace("_"," ").capitalize(),int(st[key])],19)
+	for pair in [["Potting","pots","attempts"],["Long potting","long_pots","long_attempts"],["Legal safety","safeties","safety_attempts"]]:
+		var count=int(st[pair[2]])
+		txt(summary,"%s: %s" % [pair[0],"—" if count==0 else "%.1f%%" % (100.0*float(st[pair[1]])/count)],19)
 	var records=panel(body)
 	txt(records,"LONGEVITY RECORDS (IN-GAME)",22,Color("a7c7b7"))
 	var leaders=CareerState.longevity_records()
@@ -364,6 +380,10 @@ func show_history():
 		if int(rec.oldest_title)>0 and (title.is_empty() or int(rec.oldest_title)>int(title.oldest_title)): title=rec
 	if not oldest.is_empty(): txt(records,"Oldest competitor: %s (%d)" % [CareerState.player(int(oldest.id)).name,oldest.oldest],19)
 	if not title.is_empty(): txt(records,"Oldest champion: %s (%d)" % [CareerState.player(int(title.id)).name,title.oldest_title],19)
+	var headlines=panel(body)
+	txt(headlines,"TOUR NEWS",22,Color("a7c7b7"))
+	var news_items:Array=CareerState.data.news
+	for i in range(news_items.size()-1,maxi(-1,news_items.size()-21),-1): txt(headlines,str(news_items[i].text),18)
 	var log=panel(body)
 	txt(log,"TOUR GENERATIONS",22,Color("a7c7b7"))
 	var news:Array=CareerState.data.longevity_log
@@ -595,3 +615,64 @@ func _process(_delta):
 				for b in memory_buttons:
 					if is_instance_valid(b): b.disabled=false
 				mini_mode=""
+
+func select_management(parent:Control,title:String,options:Array,key:String):
+	txt(parent,title,20,Color("a7c7b7"))
+	var selector=OptionButton.new()
+	for name in options: selector.add_item(str(name))
+	selector.select(int(CareerState.data.finance[key]))
+	selector.custom_minimum_size.y=50
+	parent.add_child(selector)
+	selector.item_selected.connect(func(i): CareerState.set_management(key,i); show_management())
+
+func show_management():
+	tab="Management"
+	clear_screen("CAREER MANAGEMENT",subtitle())
+	var f:Dictionary=CareerState.data.finance
+	var p=panel(body)
+	txt(p,"Bank balance: £%d" % int(f.cash),28,Color("a7e4ba"))
+	txt(p,"Sponsorship per fortnight: £%d" % int(f.sponsor),19)
+	txt(p,"Debt is allowed; management costs and travel are deducted automatically.",17)
+	var plans=panel(body)
+	txt(plans,"MATCH GAME PLAN",22,Color("a7c7b7"))
+	var plan=OptionButton.new()
+	for n in CareerState.PLANS: plan.add_item(n)
+	plan.select(int(CareerState.player(0).plan))
+	plan.custom_minimum_size.y=50
+	plans.add_child(plan)
+	plan.item_selected.connect(func(i): CareerState.set_plan(i))
+	txt(plans,"Styles change shot execution and the balance of attacking and safety skills.",18)
+	select_management(p,"Coach — £180/fortnight if hired",CareerState.COACHES,"coach")
+	select_management(p,"Practice facility",["Local club — free","Practice room — £100","Elite academy — £280"],"facility")
+	select_management(p,"Practice partner",["None","Regular partner — £55/fortnight"],"partner")
+	select_management(p,"Agent — commission on prizes",["Self-managed — 0%","Independent — 8%","Elite — 15%"],"agent")
+	select_management(p,"Equipment upgrade — £350 per level",["Standard cue","Professional cue","Premium equipment"],"equipment")
+	var entries=panel(body)
+	txt(entries,"RECENT TRANSACTIONS",22,Color("a7c7b7"))
+	for i in range(f.entries.size()-1,maxi(-1,f.entries.size()-31),-1):
+		var tx=f.entries[i]
+		txt(entries,"%s — %s£%d" % [tx.reason,"+" if int(tx.amount)>=0 else "-",absi(int(tx.amount))],18)
+
+func show_tour_profile(id:int):
+	tab="Rankings"
+	var p:Dictionary=CareerState.player(id)
+	clear_screen(str(p.name),"Age %d • %s" % [CareerState.age_of(id),"Retired" if CareerState.is_retired(id) else "Tour player"])
+	btn(body,"Back to rankings",show_rankings)
+	var panel_stats=panel(body)
+	for key in ["wins","losses","frames_won","frames_lost","titles","ranking_titles","triple_crown","best_rank","earnings","highest","centuries"]:
+		txt(panel_stats,"%s: %d" % [key.replace("_"," ").capitalize(),int(p.stats[key])],19)
+	txt(panel_stats,"Game plan: "+CareerState.PLANS[int(p.plan)],19)
+	var h2h=CareerState.player(0).rivals.get(str(id),{})
+	if id!=0 and not h2h.is_empty(): txt(panel_stats,"Your head-to-head: %d–%d" % [h2h.wins,h2h.losses],20)
+	var skills=panel(body)
+	for i in range(11): txt(skills,"%s: %d / %d" % [CareerState.SKILL_NAMES[i],p.skills[i],p.potential[i]],19)
+	var results=panel(body)
+	txt(results,"RECENT MATCHES",22,Color("a7c7b7"))
+	var archive:Array=CareerState.data.match_archive
+	var shown=0
+	for i in range(archive.size()-1,-1,-1):
+		var row=archive[i]
+		if int(row.a)!=id and int(row.b)!=id: continue
+		txt(results,"%s — %s %d–%d %s" % [row.event,CareerState.player(int(row.a)).name,row.fa,row.fb,CareerState.player(int(row.b)).name],18)
+		shown+=1
+		if shown>=15: break

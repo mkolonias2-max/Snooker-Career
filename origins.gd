@@ -32,7 +32,7 @@ static func prepare(d:Dictionary):
 	var stage=0 if age<=8 else (1 if age<=12 else (2 if age<=16 else 3))
 	var pool:Array=[]
 	for i in range(EVENTS.size()):
-		if int(EVENTS[i][0])==stage and not d.used.has(i): pool.append(i)
+		if int(EVENTS[i][0])==stage and not d.used.map(func(v): return int(v)).has(i): pool.append(i)
 	if pool.is_empty():
 		for i in range(EVENTS.size()):
 			if int(EVENTS[i][0])==stage: pool.append(i)

@@ -41,6 +41,10 @@ var phase = 1 # 1 red; 0 nominated color; 2..7 final colors
 var nominated = 1
 var current_break = 0
 var high_break = [0,0]
+var match_metrics:Dictionary={}
+var planned_pot=false
+var planned_long=false
+var plan_picker:OptionButton
 var shot_count = 0
 var automatic = false
 var shot_in_progress = false
@@ -75,7 +79,7 @@ func _ready():
 	career_match = CareerState.match_requested and CareerState.can_play()
 	if career_match:
 		var opponent = CareerState.player(CareerState.opponent_id())
-		career_skills = [CareerState.player(0).skills.map(func(v): return float(v)/5.0),opponent.skills.map(func(v): return float(v)/5.0)]
+		career_skills = [CareerState.effective_skills(0),CareerState.effective_skills(CareerState.opponent_id())]
 		previous_snapshot = CareerState.data.get("match_snapshot",{}).duplicate(true)
 		career_names = [CareerState.player(0).name,opponent.name]
 	make_world()
@@ -142,6 +146,13 @@ func make_ui():
 	topcol.add_child(settings)
 	if career_match:
 		label(settings,CareerState.data.event.info.name+"  •  "+CareerState.ROUND_NAMES[int(CareerState.data.event.round)],22)
+		plan_picker=option(settings,CareerState.PLANS,int(CareerState.player(0).plan))
+		plan_picker.item_selected.connect(func(i):
+			if between_frames or shot_count==0:
+				CareerState.set_plan(i)
+				career_skills[0]=CareerState.effective_skills(0)
+			else: plan_picker.select(int(CareerState.player(0).plan))
+		)
 		return_button = button(settings,"Save & exit",func():
 			if not shot_in_progress:
 				checkpoint()
@@ -197,6 +208,7 @@ func start_match():
 		target_frames = length_select.selected+2
 	frames = [0,0]
 	high_break = [0,0]
+	match_metrics={}
 	match_over = false
 	automatic = false
 	mode_button.text = "Play"
@@ -291,6 +303,10 @@ func next_shot():
 		finish_frame()
 		return
 	var skills: Array = career_skills[active] if career_match else SKILLS[selected[active]]
+	if career_match:
+		var id=0 if active==0 else CareerState.opponent_id()
+		var pressure=frames[0]==target_frames-1 and frames[1]==target_frames-1
+		skills=CareerState.effective_skills(id,pressure)
 	if check_concession(): 
 		checkpoint()
 		return
@@ -312,6 +328,8 @@ func next_shot():
 			say("%s nominates %s as a free ball." % [who(active),BALL_NAMES[sim.balls[free_nomination].value]])
 	capture_stroke()
 	var plan=sim.plan(legal,skills,force_safety or shot_count==0 or seek_snooker,must_attack and not seek_snooker,seek_snooker,reply_legal,phase,current_break>0)
+	planned_pot=bool(plan.pot)
+	planned_long=planned_pot and sim.balls[0].p.distance_to(sim.balls[int(plan.i)].p)>1.4
 	free_ball_available=false
 	cue_in_hand=false
 	force_safety = false
@@ -464,6 +482,21 @@ func resolve_shot():
 		if i==free or (value>1 and (phase<=1 or foul>0)): sim.respot(i)
 	free_nomination=-1
 	free_ball_available=false
+	if career_match:
+		var stats=metrics_for(active)
+		if planned_pot:
+			stats.attempts=int(stats.attempts)+1
+			if planned_long: stats.long_attempts=int(stats.long_attempts)+1
+			if foul==0 and points>0:
+				stats.pots=int(stats.pots)+1
+				if planned_long: stats.long_pots=int(stats.long_pots)+1
+		else:
+			stats.safety_attempts=int(stats.safety_attempts)+1
+			if foul==0 and points==0: stats.safeties=int(stats.safeties)+1
+		if foul==0 and points>0:
+			if current_break<100 and current_break+points>=100: stats.centuries=int(stats.centuries)+1
+			if current_break<147 and current_break+points==147: stats.maximums=int(stats.maximums)+1
+			stats.highest=maxi(int(stats.highest),current_break+points)
 	if foul>0:
 		handle_foul(foul,wrong_contact,old_phase)
 		if between_frames or match_over: return
@@ -533,7 +566,8 @@ func finish_frame(forced_winner:int=-1):
 		mode_button.text = "Play"
 		say("MATCH: %s wins %d–%d." % [who(winner),frames[winner],frames[1-winner]])
 		if career_match:
-			CareerState.complete_match(winner==0,frames[0],frames[1],high_break[0])
+			var details={str(0):metrics_for(0),str(CareerState.opponent_id()):metrics_for(1)}
+			CareerState.complete_match(winner==0,frames[0],frames[1],high_break[0],details)
 			return_button.disabled = false
 			return_button.text="Return to career"
 	sync_meshes()
@@ -543,7 +577,7 @@ func checkpoint():
 	if not career_match or match_over or shot_in_progress: return
 	var balls: Array=[]
 	for b in sim.balls: balls.append({"value":b.value,"x":b.p.x,"y":b.p.y,"live":b.live})
-	CareerState.data["match_snapshot"]={"engine_revision":ENGINE_REVISION,"miss_sequence":miss_sequence,"miss_warning":miss_warning,"free_ball_available":free_ball_available,"cue_in_hand":cue_in_hand,"balls":balls,"scores":scores.duplicate(),"frames":frames.duplicate(),"active":active,"phase":phase,"nominated":nominated,"current_break":current_break,"high_break":high_break.duplicate(),"shot_count":shot_count,"between_frames":between_frames,"rng_state":str(sim.rng.state),"messages":Array(messages)}
+	CareerState.data["match_snapshot"]={"engine_revision":ENGINE_REVISION,"metrics":match_metrics.duplicate(true),"miss_sequence":miss_sequence,"miss_warning":miss_warning,"free_ball_available":free_ball_available,"cue_in_hand":cue_in_hand,"balls":balls,"scores":scores.duplicate(),"frames":frames.duplicate(),"active":active,"phase":phase,"nominated":nominated,"current_break":current_break,"high_break":high_break.duplicate(),"shot_count":shot_count,"between_frames":between_frames,"rng_state":str(sim.rng.state),"messages":Array(messages)}
 	CareerState.save_career()
 
 func restore_match(s: Dictionary):
@@ -560,6 +594,7 @@ func restore_match(s: Dictionary):
 	current_break=int(s.current_break)
 	high_break=[int(s.high_break[0]),int(s.high_break[1])]
 	shot_count=int(s.shot_count)
+	match_metrics=s.get("metrics",{}).duplicate(true)
 	between_frames=bool(s.between_frames)
 	miss_sequence=int(s.get("miss_sequence",0))
 	miss_warning=bool(s.get("miss_warning",false))
@@ -571,3 +606,9 @@ func restore_match(s: Dictionary):
 	sync_meshes()
 	if not between_frames: check_concession()
 	update_score()
+
+func metrics_for(side:int)->Dictionary:
+	var key=str(side)
+	if not match_metrics.has(key):
+		match_metrics[key]={"centuries":0,"maximums":0,"highest":0,"pots":0,"attempts":0,"long_pots":0,"long_attempts":0,"safeties":0,"safety_attempts":0}
+	return match_metrics[key]
