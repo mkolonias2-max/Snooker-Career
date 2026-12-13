@@ -5,7 +5,8 @@ const L = 1.785
 const W = 0.89
 const R = 0.02625
 const DT = 1.0 / 240.0
-const POCKET = 0.054
+const POCKET = 0.058
+const DRAG = 0.49
 const SPOTS = {2: Vector2(-1.05,0.29), 3: Vector2(-1.05,-0.29), 4: Vector2(-1.05,0), 5: Vector2(0,0), 6: Vector2(0.89,0), 7: Vector2(1.46,0)}
 var pockets: Array[Vector2] = []
 var balls: Array[Dictionary] = []
@@ -13,6 +14,7 @@ var sunk: Array[int] = []
 var first_hit = -1
 var spin = 0.0
 var moving = false
+var prior_positions: Array[Vector2] = []
 var rng = RandomNumberGenerator.new()
 
 func _init():
@@ -45,11 +47,13 @@ func strike(direction: Vector2, speed: float, effect: float):
 
 func step():
 	if not moving: return
+	prior_positions.clear()
+	for b in balls: prior_positions.append(b.p)
 	for b in balls:
 		if not b.live: continue
 		var v: Vector2 = b.v
 		b.p += v * DT
-		b.v = v.move_toward(Vector2.ZERO,0.49*DT)
+		b.v = v.move_toward(Vector2.ZERO,DRAG*DT)
 		var p: Vector2 = b.p
 		for pocket in pockets:
 			if p.distance_to(pocket) < POCKET:
@@ -74,6 +78,18 @@ func step():
 			var dist = d.length()
 			if dist >= R*2.0: continue
 			var n = d.normalized() if dist > 0.00001 else Vector2.RIGHT
+			# Recover the actual first contact along the relative movement.
+			var old_d: Vector2 = prior_positions[j]-prior_positions[i]
+			var travel: Vector2 = d-old_d
+			var aa = travel.length_squared()
+			if aa>0.00000000001 and old_d.length()>=R*2.0:
+				var bb = 2.0*old_d.dot(travel)
+				var cc = old_d.length_squared()-4.0*R*R
+				var disc = bb*bb-4.0*aa*cc
+				if disc>=0.0:
+					var contact = (-bb-sqrt(disc))/(2.0*aa)
+					if contact>=0.0 and contact<=1.0:
+						n = (old_d+travel*contact).normalized()
 			var correction = n*(R*2.0-dist+0.00001)*0.5
 			a.p -= correction
 			b.p += correction
@@ -133,57 +149,134 @@ func clear_path(a: Vector2,b: Vector2, ignore_a: int,ignore_b: int) -> bool:
 		if balls[i].p.distance_to(a+d*t) < R*2.03: return false
 	return true
 
-# Candidate ghost-ball geometry, with skill-based execution error.
-func plan(legal: Array[int], skills: Array, safety_only: bool = false) -> Dictionary:
+# Geometric candidates plus a one-shot positional lookahead. Physics alone pots balls.
+func pot_candidates(cue: Vector2, legal: Array[int], ignored: int = -1) -> Array:
+	var result: Array = []
+	for i in legal:
+		if i==ignored or not balls[i].live: continue
+		var p: Vector2 = balls[i].p
+		for hole in pockets:
+			var out = (hole-p).normalized()
+			var ghost = p-out*R*2.0
+			if abs(ghost.x)>L-R or abs(ghost.y)>W-R: continue
+			var aim = (ghost-cue).normalized()
+			var cut = aim.dot(out)
+			if cut<0.24 or not clear_path_ex(cue,ghost,0,i,ignored) or not clear_path_ex(p,hole,0,i,ignored): continue
+			var distance = cue.distance_to(ghost)
+			var path = p.distance_to(hole)
+			var difficulty = distance*0.75+path*0.65+(1.0-cut)*2.5
+			result.append({"i":i,"aim":aim,"distance":distance,"cut":cut,"path":path,"out":out,"ghost":ghost,"difficulty":difficulty})
+	return result
+
+func clear_path_ex(a: Vector2,b: Vector2,ignore_a: int,ignore_b: int,ignore_c: int) -> bool:
+	var d = b-a
+	if d.length_squared()<0.000001: return false
+	for i in range(balls.size()):
+		if i==ignore_a or i==ignore_b or i==ignore_c or not balls[i].live: continue
+		var t = clampf((balls[i].p-a).dot(d)/d.length_squared(),0.0,1.0)
+		if balls[i].p.distance_to(a+d*t)<R*2.0: return false
+	return true
+
+func predicted_cue(candidate: Dictionary, speed: float, effect: float) -> Vector2:
+	var n: Vector2 = candidate.out
+	var aim: Vector2 = candidate.aim
+	var impact = sqrt(maxf(0.0,speed*speed-2.0*DRAG*candidate.distance))
+	var v = (aim-n*candidate.cut*0.97+n*candidate.cut*effect*0.26)*impact
+	var p: Vector2 = candidate.ghost+v*v.length()/(2.0*DRAG)
+	for k in range(4):
+		if abs(p.x)>L-R: p.x=sign(p.x)*(2.0*(L-R)-abs(p.x))
+		if abs(p.y)>W-R: p.y=sign(p.y)*(2.0*(W-R)-abs(p.y))
+	return p.clamp(Vector2(-L+R,-W+R),Vector2(L-R,W-R))
+
+func next_targets(i: int) -> Array[int]:
+	var result: Array[int] = []
+	var value: int = balls[i].value
+	for j in range(1,balls.size()):
+		if j==i or not balls[j].live: continue
+		var v: int = balls[j].value
+		if value==1 and v>1: result.append(j)
+		elif value>1 and reds()>0 and v==1: result.append(j)
+		elif value>1 and reds()==0 and v==value+1: result.append(j)
+	return result
+
+func position_quality(p: Vector2, targets: Array[int], ignored: int) -> float:
+	var best = 0.0
+	for candidate in pot_candidates(p,targets,ignored):
+		best = maxf(best,clampf(1.0-float(candidate.difficulty)/4.3,0.0,1.0))
+	for hole in pockets:
+		if p.distance_to(hole)<POCKET*1.6: best-=0.8
+	return best
+
+func plan(legal: Array[int], skills: Array, safety_only: bool = false, must_attack: bool = false) -> Dictionary:
 	var cue: Vector2 = balls[0].p
 	var best: Dictionary = {}
 	var quality = -INF
 	if not safety_only:
-		for i in legal:
-			var p: Vector2 = balls[i].p
-			for hole in pockets:
-				var out = (hole-p).normalized()
-				var ghost = p-out*R*2.0
-				if abs(ghost.x)>L-R or abs(ghost.y)>W-R: continue
-				var aim = (ghost-cue).normalized()
-				var cut = aim.dot(out)
-				if cut < 0.30 or not clear_path(cue,ghost,0,i) or not clear_path(p,hole,0,i): continue
-				var distance = cue.distance_to(ghost)
-				var difficulty = distance*0.7+p.distance_to(hole)*0.5+(1-cut)*1.8
-				var score = 4.0-difficulty+float(balls[i].value)*float(skills[1])/180.0
-				if score > quality:
-					quality = score
-					best = {"i":i,"aim":aim,"distance":distance,"cut":cut,"path":p.distance_to(hole),"pot":true}
-	# Safety selection: low-quality attacks are declined by better tacticians.
-	if best.is_empty() or (quality < 0.9+float(skills[8])/22.0 and rng.randf()<0.65):
-		var closest = -1
-		var dist = INF
-		for i in legal:
-			var d = cue.distance_to(balls[i].p)
-			if d < dist and clear_path(cue,balls[i].p,0,i):
-				dist = d
-				closest = i
-		if closest < 0:
-			# One-cushion escape candidate using mirrored target.
-			for i in legal:
-				var p: Vector2 = balls[i].p
-				for side in [-1,1]:
-					var reflected = Vector2(p.x,2.0*side*(W-R)-p.y)
-					var dir = (reflected-cue).normalized()
-					var hit = (side*(W-R)-cue.y)/dir.y if abs(dir.y)>0.001 else -1.0
-					if hit>0 and abs((cue+dir*hit).x)<L-R:
-						return {"i":i,"dir":dir.rotated(rng.randfn(0,0.004*(21-skills[7]))),"speed":2.4,"spin":0.0,"pot":false}
-			closest = legal[0]
-		var dir = (Vector2(balls[closest].p)-cue).normalized()
-		return {"i":closest,"dir":dir.rotated(rng.randfn(0,0.003*(21-skills[7]))),"speed":sqrt(1.0+dist*0.98) if dist<10 else 1.8,"spin":-0.15,"pot":false}
-	var routine = best.distance < 0.6 and best.cut > 0.65
-	var pot_skill = float(skills[1] if routine else skills[0])
-	var end_skill = float(skills[10]) if reds()==0 else pot_skill
-	var error = (21.0-(pot_skill*0.46+float(skills[4])*0.32+end_skill*0.22))*0.0009
-	if abs(cue.x)>L-0.12 or abs(cue.y)>W-0.12:
-		error += (20.0-float(skills[6]))*0.0006
-	error *= 1.0+best.distance*0.4
-	var speed = sqrt(0.98*(best.distance+best.path/maxf(0.20,best.cut*best.cut))+0.55)
-	var effect = clampf((float(skills[2])+float(skills[3])-20.0)/20.0,-0.7,0.7)
-	effect *= float(skills[5])/20.0
-	return {"i":best.i,"dir":Vector2(best.aim).rotated(rng.randfn(0,error)),"speed":clampf(speed,0.8,4.0),"spin":effect,"pot":true}
+		var candidates = pot_candidates(cue,legal)
+		candidates.sort_custom(func(a,b): return a.difficulty<b.difficulty)
+		for c in candidates.slice(0,8):
+			var speed = sqrt(2.0*DRAG*(c.distance+(c.path+0.12)/maxf(0.06,pow(c.cut*0.97,2)))+0.12)
+			if speed>4.5: continue
+			var routine = c.distance<0.95 and c.cut>0.72 and c.path<1.1
+			var skill = float(skills[1] if routine else skills[0])
+			var accuracy = skill*0.62+float(skills[4])*0.38
+			var pot_quality = clampf(1.08-c.difficulty*0.18+(accuracy-12.0)*0.024,0.05,0.99)
+			var targets = next_targets(c.i)
+			var max_spin = float(skills[5])/20.0
+			for effect in [-max_spin,0.0,max_spin]:
+				var predicted = predicted_cue(c,speed,effect)
+				var position = position_quality(predicted,targets,c.i) if not targets.is_empty() else 0.65
+				var score = pot_quality*2.4+position*(0.25+float(skills[1]+skills[2])/45.0)+float(balls[c.i].value)*0.025
+				if score>quality:
+					quality=score
+					best=c.duplicate()
+					best["speed"]=speed
+					best["spin"]=effect
+					best["chance"]=pot_quality
+	if not best.is_empty() and (must_attack or best.chance>=0.33+float(skills[8])*0.012):
+		var routine = best.distance<0.95 and best.cut>0.72 and best.path<1.1
+		var pot_skill = float(skills[1] if routine else skills[0])
+		var control = pot_skill*0.56+float(skills[4])*0.34+float(skills[9])*0.10
+		if reds()==0: control=control*0.8+float(skills[10])*0.2
+		# Error in millimetres at contact, not a large fixed angular error.
+		var mm = (0.13+(20.0-control)*0.075)*(0.65 if routine else 1.0+best.difficulty*0.32)
+		if abs(cue.x)>L-0.10 or abs(cue.y)>W-0.10: mm+=(20.0-float(skills[6]))*0.05
+		var angle_error = mm/1000.0/maxf(0.07,best.distance)
+		var spin_error = (20.0-float(skills[2]+skills[3])*0.5)*0.009
+		return {"i":best.i,"dir":Vector2(best.aim).rotated(rng.randfn(0,angle_error)),"speed":best.speed*clampf(1.0+rng.randfn(0,0.004+(20.0-float(skills[2]))*0.0008),0.94,1.06),"spin":clampf(best.spin+rng.randfn(0,spin_error),-1.0,1.0),"pot":true}
+	# Thin contact safety: send the white away from the scoring end.
+	var safe: Dictionary = {}
+	var safe_score = -INF
+	for i in legal:
+		var p: Vector2 = balls[i].p
+		var direct = (p-cue).normalized()
+		for cut in [-0.86,-0.65,0.65,0.86,0.0]:
+			var n = direct.rotated(cut)
+			var ghost = p-n*R*2.0
+			if not clear_path(cue,ghost,0,i): continue
+			var aim = (ghost-cue).normalized()
+			var distance = cue.distance_to(ghost)
+			var speed = sqrt(2.0*DRAG*(distance+0.7))+0.12
+			var candidate = {"ghost":ghost,"out":n,"aim":aim,"cut":aim.dot(n),"distance":distance}
+			for effect in [-0.8,0.0]:
+				var dest = predicted_cue(candidate,speed,effect)
+				var target = -1.30 if p.x>0.0 else 1.30
+				var rating = -abs(dest.x-target)-abs(dest.y)*0.15
+				for hole in pockets:
+					if dest.distance_to(hole)<0.12: rating-=2.0
+				if rating>safe_score:
+					safe_score=rating
+					safe={"i":i,"dir":aim,"speed":speed,"spin":effect,"pot":false}
+	if not safe.is_empty():
+		safe.dir=Vector2(safe.dir).rotated(rng.randfn(0,0.0003*(21-float(skills[7]))))
+		return safe
+	# Escape via one cushion, then direct desperation attempt.
+	for i in legal:
+		var p: Vector2 = balls[i].p
+		for side in [-1,1]:
+			var reflected = Vector2(p.x,2.0*side*(W-R)-p.y)
+			var dir = (reflected-cue).normalized()
+			var hit = (side*(W-R)-cue.y)/dir.y if abs(dir.y)>0.001 else -1.0
+			if hit>0 and abs((cue+dir*hit).x)<L-R and clear_path(cue,cue+dir*hit,0,i):
+				return {"i":i,"dir":dir.rotated(rng.randfn(0,0.001*(21-skills[7]))),"speed":2.7,"spin":0.0,"pot":false}
+	return {"i":legal[0],"dir":(Vector2(balls[legal[0]].p)-cue).normalized(),"speed":2.1,"spin":0.0,"pot":false}
