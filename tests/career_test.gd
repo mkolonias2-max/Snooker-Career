@@ -64,6 +64,7 @@ func run_checks():
 	verify_origins(s)
 	verify_management(s)
 	verify_spectator(s)
+	verify_instant_result(s)
 	if failures==0: print("Career checks passed")
 	quit(0 if failures==0 else 1)
 
@@ -311,3 +312,43 @@ func verify_spectator(s):
 	check(int(s.player(a).stats.wins)==before+1 and int(s.player(a).stats.centuries)==1,"Observed result feeds tournament and records")
 	while not s.data.spectator_event.is_empty(): s.advance_spectator_round()
 	check(not s.data.champions.is_empty(),"Tournament champion resolved")
+
+func verify_instant_result(s):
+	var I=preload("res://instant_result.gd")
+	var equal=[15,15,15,15,15,15,15,15,15,15,15]
+	check(is_equal_approx(I.frame_probability(equal,equal),0.5),"Equal skill frame probability")
+	var lead=I.match_probability([13,8],17,0.5,false,0.5)
+	check(lead>0.92 and lead<0.94,"13–8 leader favored in best of 33")
+	check(is_equal_approx(lead+I.match_probability([8,13],17,0.5,false,0.5),1.0),"Match probability symmetric")
+	check(I.live_probability(0.5,[60,20],27,2,1,0,false,false,20)==1.0,"Current score and snookers matter")
+	check(I.live_probability(0.5,[20,60],27,2,0,0,false,false,20)<0.02,"Trailing side has limited comeback chance")
+	check(I.live_probability(0.5,[50,42],7,7,1,0,false,false,20)==1.0,"Decided final black frame")
+	var rng=RandomNumberGenerator.new()
+	rng.seed=1234
+	var wins=0
+	for i in range(2000):
+		var result=I.simulate([13,8],17,0.5,false,0.5,rng)
+		check(int(result[0])>=13 and int(result[1])>=8 and maxi(int(result[0]),int(result[1]))==17 and int(result[0])!=int(result[1]),"Existing frames preserved and valid finish")
+		if result[0]==17: wins+=1
+	check(wins>1750 and wins<1950,"Seeded simulation respects lead, without eliminating comebacks")
+	check(I.simulate([16,8],17,0.5,true,1.0,rng)==[17,8],"Live frame clinches match")
+	s.create_player("Instant test",[80,80,80,80,80,80,80,80,80,80,80])
+	s.data.turn=23
+	var event=s.event_at(23)
+	s.data.event={"info":event,"draw":[0,1],"round":6,"results":[]}
+	s.match_requested=true
+	var scene=load("res://Main.tscn").instantiate()
+	root.add_child(scene)
+	scene.frames=[13,8]
+	scene.between_frames=true
+	scene.high_break=[104,72]
+	scene.metrics_for(0)["centuries"]=1
+	scene.metrics_for(0)["highest"]=104
+	check(scene.instant_result(),"In-match instant result callable")
+	check(scene.match_over and int(scene.frames[0])>=13 and int(scene.frames[1])>=8 and maxi(int(scene.frames[0]),int(scene.frames[1]))==18,"World final finishes from actual frame count")
+	check(s.data.history.size()==1 and int(s.data.wins)+int(s.data.losses)==1,"Career match committed once")
+	check(int(s.player(0).stats.centuries)==1 and int(s.player(0).stats.highest)==104,"Played break statistics retained")
+	check(s.data.match_snapshot.is_empty() and not s.active_event(),"Completed instant result clears checkpoint")
+	check(not scene.instant_result() and s.data.history.size()==1,"Cannot reroll completed match")
+	root.remove_child(scene)
+	scene.free()

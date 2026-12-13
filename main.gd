@@ -4,6 +4,7 @@ const Sim = preload("res://table_sim.gd")
 const ENGINE_REVISION = "15"
 const Referee=preload("res://referee.gd")
 const Arena=preload("res://arena.gd")
+const Instant=preload("res://instant_result.gd")
 const NAMES = ["Break Builder","Grinder","Long-Pot Ambusher","Technician","Escape Artist","Young Chaos Prodigy"]
 const SKILLS = [
 	[14,18,17,14,16,15,12,10,13,14,15],
@@ -32,6 +33,9 @@ var speed_select: OptionButton
 var shot_button: Button
 var safety_button: Button
 var camera_button: Button
+var instant_button:Button
+var instant_pending=false
+var instant_finished=false
 var active = 0
 var scores = [0,0]
 var frames = [0,0]
@@ -213,6 +217,7 @@ func make_ui():
 	speed_select = option(controls,["1x","2x","4x","8x","16x","32x"],2)
 	speed_select.item_selected.connect(func(i): speed = float([1,2,4,8,16,32][i]))
 	camera_button = button(controls,"Broadcast",update_camera)
+	instant_button=button(controls,"Instant Result",request_instant_result)
 	skill_label = label(col,"",15)
 	skill_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 
@@ -227,6 +232,8 @@ func start_match():
 	frames = [0,0]
 	high_break = [0,0]
 	match_metrics={}
+	instant_pending=false
+	instant_finished=false
 	match_over = false
 	automatic = false
 	mode_button.text = "Play"
@@ -297,6 +304,12 @@ func update_score():
 	if watch_match: safety_button.disabled=true
 	if timed_frame: status_label.text+="  •  %d s remaining" % maxi(0,600-int(frame_seconds))
 	if target_frames>=10: status_label.text+="  •  Session %d" % (int((frames[0]+frames[1])/8)+1)
+	instant_button.disabled=match_over or instant_pending
+	instant_button.text="Finishing shot…" if instant_pending else "Instant Result"
+	if instant_finished:
+		score_label.text="%s  [%d – %d]  %s" % [who(0),frames[0],frames[1],who(1)]
+		status_label.text="MATCH COMPLETE — INSTANT RESULT"
+		snooker_label.text="Remaining frames simulated; played statistics retained."
 
 func toggle_auto():
 	if match_over: return
@@ -385,7 +398,10 @@ func _process(delta):
 			accumulator = 0.0
 			shot_in_progress = false
 			resolve_shot()
-			checkpoint()
+			if instant_pending:
+				instant_pending=false
+				if not match_over: instant_result()
+			else: checkpoint()
 			delay = 0.65
 	elif automatic and not match_over:
 		delay -= delta*minf(speed,8.0)
@@ -589,19 +605,7 @@ func finish_frame(forced_winner:int=-1):
 	say("%s wins the frame %d–%d." % [who(winner),scores[winner],scores[1-winner]])
 	between_frames = true
 	if frames[winner]>=target_frames:
-		match_over = true
-		automatic = false
-		mode_button.text = "Play"
-		say("MATCH: %s wins %d–%d." % [who(winner),frames[winner],frames[1-winner]])
-		if career_match:
-			var details={str(0):metrics_for(0),str(CareerState.opponent_id()):metrics_for(1)}
-			CareerState.complete_match(winner==0,frames[0],frames[1],high_break[0],details)
-			return_button.disabled = false
-			return_button.text="Return to career"
-		elif watch_match:
-			var details={str(int(watch_info.a)):metrics_for(0),str(int(watch_info.b)):metrics_for(1)}
-			CareerState.save_watch_result(frames[0],frames[1],details)
-			return_button.text="Return to career"
+		complete_result(winner)
 	elif target_frames>=10 and (frames[0]+frames[1])%8==0:
 		automatic=false
 		mode_button.text="Play"
@@ -649,3 +653,56 @@ func metrics_for(side:int)->Dictionary:
 	if not match_metrics.has(key):
 		match_metrics[key]={"centuries":0,"maximums":0,"highest":0,"pots":0,"attempts":0,"long_pots":0,"long_attempts":0,"safeties":0,"safety_attempts":0}
 	return match_metrics[key]
+
+func complete_result(winner:int):
+	if match_over: return
+	match_over=true
+	automatic=false
+	instant_pending=false
+	between_frames=true
+	mode_button.text="Play"
+	say("MATCH: %s wins %d–%d." % [who(winner),frames[winner],frames[1-winner]])
+	if career_match:
+		var details={str(0):metrics_for(0),str(CareerState.opponent_id()):metrics_for(1),"instant_result":instant_finished}
+		CareerState.complete_match(winner==0,frames[0],frames[1],high_break[0],details)
+		return_button.disabled=false
+		return_button.text="Return to career"
+	elif watch_match:
+		var details={str(int(watch_info.a)):metrics_for(0),str(int(watch_info.b)):metrics_for(1),"instant_result":instant_finished}
+		CareerState.save_watch_result(frames[0],frames[1],details)
+		return_button.text="Return to career"
+
+func instant_skills(side:int)->Array:
+	if career_match: return CareerState.effective_skills(0 if side==0 else CareerState.opponent_id(),frames[0]==target_frames-1 and frames[1]==target_frames-1)
+	if watch_match: return CareerState.effective_skills(int(watch_info.a) if side==0 else int(watch_info.b))
+	return skills_for(side)
+
+func instant_probabilities()->Dictionary:
+	var base=Instant.frame_probability(instant_skills(0),instant_skills(1))
+	var live=not between_frames
+	var current=base
+	if live:
+		var legal=sim.legal_for_phase(phase)
+		var snookered=not legal.is_empty() and sim.snooker_quality(sim.balls[0].p,legal)>=1.0
+		current=Instant.live_probability(base,scores,sim.points_remaining(phase),phase,active,current_break,snookered,free_ball_available,shot_count,timed_frame,600.0-frame_seconds)
+	return {"base":base,"live":live,"current":current,"match":Instant.match_probability(frames,target_frames,base,live,current)}
+
+func request_instant_result():
+	if match_over or instant_pending: return
+	automatic=false
+	mode_button.text="Play"
+	if shot_in_progress:
+		instant_pending=true
+		update_score()
+	else: instant_result()
+
+func instant_result()->bool:
+	if match_over or shot_in_progress: return false
+	var odds=instant_probabilities()
+	var previous=frames.duplicate()
+	frames=Instant.simulate(frames,target_frames,float(odds.base),bool(odds.live),float(odds.current),sim.rng)
+	instant_finished=true
+	say("Instant Result from %d–%d • %d unfinished frame(s) simulated." % [previous[0],previous[1],frames[0]+frames[1]-previous[0]-previous[1]])
+	complete_result(0 if frames[0]>=target_frames else 1)
+	update_score()
+	return true

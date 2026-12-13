@@ -844,7 +844,7 @@ func record_result(a:int,b:int,fa:int,fb:int,event:Dictionary,round_index:int,de
 			if int(ds.get("maximums",0))>0: cash_entry(5000*int(ds.maximums),"Maximum-break bonus")
 	if a==0 or b==0:
 		add_news("%s beats %s %d–%d at %s." % [player(a if fa>fb else b).name,player(b if fa>fb else a).name,maxi(fa,fb),mini(fa,fb),event.name])
-	data.match_archive.append({"a":a,"b":b,"fa":fa,"fb":fb,"event":event.name,"round":round_index,"turn":int(data.turn),"simulated":details.is_empty()})
+	data.match_archive.append({"a":a,"b":b,"fa":fa,"fb":fb,"event":event.name,"round":round_index,"turn":int(data.turn),"simulated":details.is_empty() or bool(details.get("instant_result",false))})
 
 func record_npc_match(a:int,b:int,winner:int,event:Dictionary,round_index:int):
 	var formats:Array=event.get("formats",[7,7,7,7,9,11,17])
