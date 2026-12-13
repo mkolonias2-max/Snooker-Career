@@ -126,7 +126,6 @@ func train_fortnight():
 			gain=1
 			add_news("%s makes a breakthrough in %s." % [player(0).name,SKILL_NAMES[skill]])
 		player(0).skills[skill]=mini(int(player(0).potential[skill]),level+gain)
-		player(0).fatigue=clampi(int(player(0).fatigue)+2,0,100)
 		var report="%s: %d → %d" % [SKILL_NAMES[skill],level,level+gain] if gain>0 else SKILL_NAMES[skill]+(": already at maximum" if level>=ceiling else ": no improvement")
 		data.training_log.append({"turn":int(data.turn),"week":week+1,"text":report})
 	while data.training_log.size()>104: data.training_log.pop_front()
@@ -706,8 +705,8 @@ func ensure_player_systems(p:Dictionary):
 		p["potential"]=potentials
 		p["learning_speed"]=prng.randf_range(0.82,1.18)
 		p["plan"]=0 if int(p.id)==0 else prng.randi_range(0,PLANS.size()-1)
-	for key in ["form","confidence","fatigue"]:
-		if not p.has(key): p[key]=0
+	# Discard obsolete temporary modifiers in older saves.
+	for key in ["form","confidence","fatigue"]: p.erase(key)
 	if not p.has("card_until"): p["card_until"]=season()+1
 	if not p.has("stats"): p["stats"]={"wins":0,"losses":0,"frames_won":0,"frames_lost":0,"deciders_won":0,"deciders_lost":0,"centuries":0,"maximums":0,"highest":0,"pots":0,"attempts":0,"long_pots":0,"long_attempts":0,"safeties":0,"safety_attempts":0,"earnings":0,"titles":0,"ranking_titles":0,"triple_crown":0,"best_rank":0}
 	if not p.has("rivals"): p["rivals"]={}
@@ -752,18 +751,16 @@ func set_management(key:String,value:int):
 func charge_event(event:Dictionary):
 	var overseas=str(event.name) in ["Shanghai Masters","China Open","Wuhan Open","Shenzhen Open","International Championship","German Masters","World Open"]
 	cash_entry(-950 if overseas else -220,"Travel and accommodation — "+str(event.name))
-	player(0).fatigue=clampi(int(player(0).fatigue)+(12 if overseas else 5),0,100)
 
 func training_support(skill:int)->float:
 	var f:Dictionary=data.finance
 	var coach=int(f.coach)
 	var groups=[[],[0,4,5,6],[1,2,3,10],[3,7,8],[8,9,10]]
 	var bonus=0.25 if skill in groups[coach] else 0.0
-	return float(player(0).learning_speed)*(1.0+bonus+float(f.facility)*0.12+(0.10 if bool(f.partner) else 0.0)+float(f.equipment)*0.04)*clampf(1.0-float(player(0).fatigue)*0.006,0.4,1.0)
+	return float(player(0).learning_speed)*(1.0+bonus+float(f.facility)*0.12+(0.10 if bool(f.partner) else 0.0)+float(f.equipment)*0.04)
 
 func settle_fortnight():
 	var f:Dictionary=data.finance
-	var p=player(0)
 	if not is_retired(0):
 		var costs=90+[0,180,180,180,180][int(f.coach)]+[0,100,280][int(f.facility)]+(55 if bool(f.partner) else 0)
 		cash_entry(-costs,"Living and practice costs")
@@ -774,10 +771,6 @@ func settle_fortnight():
 			if sponsor>0: cash_entry(sponsor,"Sponsorship income")
 			f.sponsor=sponsor
 			if rank<=32 and local_turn()%6==0: cash_entry(400+rank*5,"Exhibition appearance fee")
-	p.fatigue=maxi(0,int(p.fatigue)-12)
-	for other in data.players:
-		other.form=move_toward(float(other.form),0.0,1.0)
-		other.confidence=move_toward(float(other.confidence),0.0,0.5)
 
 func world_rank(id:int)->int:
 	var list=rankings()
@@ -790,7 +783,7 @@ func set_plan(index:int):
 	player(0).plan=index
 	save_career()
 
-func effective_skills(id:int,pressure:bool=false)->Array:
+func effective_skills(id:int)->Array:
 	var p=player(id)
 	var plan=int(p.plan)
 	var mods=[
@@ -803,14 +796,11 @@ func effective_skills(id:int,pressure:bool=false)->Array:
 		[-4,-3,0,4,0,2,1,6,2,0,1]]
 	var out:Array=[]
 	for i in range(11):
-		var mood=float(p.form)*0.24+float(p.confidence)*0.13-float(p.fatigue)*0.06
-		if pressure and i in [0,4,8,9,10]: mood+=float(p.confidence)*0.18
-		out.append(clampf(float(p.skills[i])+float(mods[plan][i])+mood,1.0,100.0)/5.0)
+		out.append(clampf(float(p.skills[i])+float(mods[plan][i]),1.0,100.0)/5.0)
 	return out
 
 func competitive_rating(id:int)->float:
-	var p=player(id)
-	return average(id)+float(p.form)*0.24+float(p.confidence)*0.13-float(p.fatigue)*0.06
+	return average(id)
 
 func record_result(a:int,b:int,fa:int,fb:int,event:Dictionary,round_index:int,details:Dictionary={},high:int=0):
 	if a<0 or b<0: return
@@ -827,8 +817,6 @@ func record_result(a:int,b:int,fa:int,fb:int,event:Dictionary,round_index:int,de
 		if absi(fa-fb)==1:
 			var decider="deciders_won" if won else "deciders_lost"
 			p.stats[decider]=int(p.stats[decider])+1
-		p.form=clampi(int(p.form)+(2 if won else -2),-20,20)
-		p.confidence=clampi(int(p.confidence)+(3 if won else -3),-25,25)
 		var h2h=p.rivals.get(str(opponent),{"wins":0,"losses":0})
 		h2h[key]=int(h2h[key])+1
 		p.rivals[str(opponent)]=h2h
@@ -840,7 +828,6 @@ func record_result(a:int,b:int,fa:int,fb:int,event:Dictionary,round_index:int,de
 		p.stats.highest=maxi(int(p.stats.highest),int(ds.get("highest",high if id==a else 0)))
 		note_competition(id,int(data.turn))
 		if id==0:
-			p.fatigue=clampi(int(p.fatigue)+mini(10,fa+fb),0,100)
 			if int(ds.get("maximums",0))>0: cash_entry(5000*int(ds.maximums),"Maximum-break bonus")
 	if a==0 or b==0:
 		add_news("%s beats %s %d–%d at %s." % [player(a if fa>fb else b).name,player(b if fa>fb else a).name,maxi(fa,fb),mini(fa,fb),event.name])

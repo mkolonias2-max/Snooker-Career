@@ -88,7 +88,7 @@ func verify_resumed_match(s):
 	s.match_requested=true
 	var match_scene=load("res://Main.tscn").instantiate()
 	root.add_child(match_scene)
-	check(is_equal_approx(float(match_scene.career_skills[0][0]),float(s.effective_skills(0)[0])) and is_equal_approx(float(match_scene.career_skills[0][10]),float(s.effective_skills(0)[10])),"Career attributes and form converted to 20-point engine scale")
+	check(is_equal_approx(float(match_scene.career_skills[0][0]),float(s.effective_skills(0)[0])) and is_equal_approx(float(match_scene.career_skills[0][10]),float(s.effective_skills(0)[10])),"Career attributes converted to 20-point engine scale")
 	check(match_scene.frames==[1,1] and match_scene.scores==[68,33],"Old match preserves completed frames and score")
 	check(match_scene.arena.camera.projection==Camera3D.PROJECTION_PERSPECTIVE,"Broadcast camera defaults to perspective")
 	check(match_scene.arena.shadows.size()==22,"All balls have contact shadows")
@@ -290,10 +290,20 @@ func verify_management(s):
 	s.complete_match(true,3,1,105,{"0":{"centuries":1,"highest":105,"attempts":12,"pots":10}})
 	check(int(s.player(0).stats.centuries)==1 and int(s.player(0).stats.pots)==10,"Match metrics persisted")
 	check(int(s.player(0).rivals[str(opponent)].wins)==1,"Head to head tracked")
-	check(int(s.player(0).form)>0,"Form responds to match")
+	check(s.effective_skills(0)==attack,"Match outcome and travel do not change effective attributes")
+	for key in ["form","confidence","fatigue"]: check(not s.player(0).has(key),"No temporary modifier created: "+key)
 	check(not s.data.match_archive.is_empty(),"Full tour records")
+	var support=s.training_support(0)
+	var rating=s.competitive_rating(0)
+	# Even stale values from an older save cannot influence gameplay.
+	s.player(0)["form"]=-20
+	s.player(0)["confidence"]=-25
+	s.player(0)["fatigue"]=100
+	check(s.effective_skills(0)==attack and is_equal_approx(s.training_support(0),support) and is_equal_approx(s.competitive_rating(0),rating),"Legacy modifiers ignored by match, training and AI simulation")
+	s.settle_fortnight()
 	s.save_career()
 	s.load_career()
+	for key in ["form","confidence","fatigue"]: check(not s.player(0).has(key),"Obsolete modifier removed on load: "+key)
 	check(int(s.player(0).stats.centuries)==1 and int(s.player(0).plan)==1,"Management and statistics survive save reload")
 
 func verify_spectator(s):

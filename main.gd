@@ -343,8 +343,7 @@ func next_shot():
 	var skills: Array = career_skills[active] if career_match or watch_match else SKILLS[selected[active]]
 	if career_match:
 		var id=0 if active==0 else CareerState.opponent_id()
-		var pressure=frames[0]==target_frames-1 and frames[1]==target_frames-1
-		skills=CareerState.effective_skills(id,pressure)
+		skills=CareerState.effective_skills(id)
 	elif watch_match:
 		skills=CareerState.effective_skills(int(watch_info.a) if active==0 else int(watch_info.b))
 	if check_concession(): 
@@ -673,7 +672,7 @@ func complete_result(winner:int):
 		return_button.text="Return to career"
 
 func instant_skills(side:int)->Array:
-	if career_match: return CareerState.effective_skills(0 if side==0 else CareerState.opponent_id(),frames[0]==target_frames-1 and frames[1]==target_frames-1)
+	if career_match: return CareerState.effective_skills(0 if side==0 else CareerState.opponent_id())
 	if watch_match: return CareerState.effective_skills(int(watch_info.a) if side==0 else int(watch_info.b))
 	return skills_for(side)
 
