@@ -1,8 +1,11 @@
 config_version=5
 [application]
 config/name="Snooker Career"
-run/main_scene="res://Main.tscn"
+run/main_scene="res://Career.tscn"
 config/features=PackedStringArray("4.4", "GL Compatibility")
+[autoload]
+CareerState="*res://career_state.gd"
+
 [display]
 window/size/viewport_width=1280
 window/size/viewport_height=720
