@@ -57,7 +57,7 @@ func clear_screen(title: String, subtitle: String, fixed_dashboard:bool=false):
 	for side in ["left","right","top","bottom"]:
 		margin.add_theme_constant_override("margin_"+side,22)
 	root = VBoxContainer.new()
-	root.add_theme_constant_override("separation",10 if fixed_dashboard else 16)
+	root.add_theme_constant_override("separation",6 if fixed_dashboard else 16)
 	margin.add_child(root)
 	var header = VBoxContainer.new()
 	header.add_theme_constant_override("separation",8 if fixed_dashboard else 12)
@@ -66,7 +66,8 @@ func clear_screen(title: String, subtitle: String, fixed_dashboard:bool=false):
 	heading.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	header.add_child(heading)
 	if fixed_dashboard:
-		dash_text(heading,title,40,Color("f1f5ec"))
+		heading.add_theme_constant_override("separation",2)
+		dash_text(heading,title,36,Color("f1f5ec"))
 		dash_text(heading,subtitle,25,Color("b8c9c4"))
 	else:
 		txt(heading,"SNOOKER  /  CAREER",20,Color("e5bd75"))
@@ -95,7 +96,7 @@ func clear_screen(title: String, subtitle: String, fixed_dashboard:bool=false):
 	body = VBoxContainer.new()
 	body.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	body.size_flags_vertical=Control.SIZE_EXPAND_FILL
-	body.add_theme_constant_override("separation",10 if fixed_dashboard else 18)
+	body.add_theme_constant_override("separation",8 if fixed_dashboard else 18)
 	if fixed_dashboard:
 		root.add_child(body)
 	else:
@@ -245,15 +246,16 @@ func show_dashboard():
 		dash_text(card,event.info.name+" • "+CareerState.ROUND_NAMES[int(event.round)],30)
 		dash_text(card,"%s  •  Best of %d" % [opponent.name,CareerState.best_of()],26,Color("b8c9c4"))
 		if CareerState.can_play():
-			dash_button(card,"Resume match" if not CareerState.data.get("match_snapshot",{}).is_empty() else "Play match",func():
+			var actions=HBoxContainer.new()
+			actions.add_theme_constant_override("separation",6)
+			card.add_child(actions)
+			dash_button(actions,"Resume" if not CareerState.data.get("match_snapshot",{}).is_empty() else "Play match",func():
 				CareerState.match_requested=true
 				get_tree().change_scene_to_file("res://Main.tscn")
 			)
-			var secondary=HBoxContainer.new()
-			card.add_child(secondary)
 			if CareerState.data.get("match_snapshot",{}).is_empty():
-				dash_button(secondary,"Simulate",func(): CareerState.fast_match(); show_dashboard())
-			dash_button(secondary,"Bracket",show_bracket)
+				dash_button(actions,"Simulate",func(): CareerState.fast_match(); show_dashboard())
+			dash_button(actions,"Bracket",show_bracket)
 		else:
 			var actions=HBoxContainer.new()
 			card.add_child(actions)
@@ -263,25 +265,36 @@ func show_dashboard():
 		var bracket:Dictionary=CareerState.data.spectator_event
 		dash_text(card,"TOURNAMENT CONTINUES",29)
 		dash_text(card,str(bracket.info.name)+" • "+CareerState.ROUND_NAMES[int(bracket.round)],26)
-		dash_button(card,"Watch matches / bracket",show_bracket)
-		dash_button(card,"Finish tournament & advance",advance)
+		var actions=HBoxContainer.new()
+		card.add_child(actions)
+		dash_button(actions,"Watch / bracket",show_bracket)
+		dash_button(actions,"Finish & advance",advance)
 	elif CareerState.is_retired(0):
 		dash_text(card,"Retired",30)
 		dash_text(card,"Continue ageing or attempt a comeback.",25,Color("b8c9c4"))
-		dash_button(card,"Begin comeback (Q School)",func(): CareerState.set_retired(0,false); show_dashboard())
-		dash_button(card,"Advance fortnight",advance)
+		var actions=HBoxContainer.new()
+		card.add_child(actions)
+		dash_button(actions,"Begin comeback",func(): CareerState.set_retired(0,false); show_dashboard())
+		dash_button(actions,"Advance fortnight",advance)
 	elif not CareerState.is_pro(0):
 		dash_text(card,"Q SCHOOL",30)
 		dash_text(card,"Attempts %d/2 • Four wins to qualify" % CareerState.q_attempts_used(),26,Color("b8c9c4"))
-		if CareerState.can_enter_q_school(): dash_button(card,"Enter Q School",func(): CareerState.enter_q_school(); show_dashboard())
-		else: dash_text(card,"Next opportunity: start of next season.",25)
-		dash_button(card,"Advance fortnight",advance)
+		if CareerState.can_enter_q_school():
+			var actions=HBoxContainer.new()
+			card.add_child(actions)
+			dash_button(actions,"Enter Q School",func(): CareerState.enter_q_school(); show_dashboard())
+			dash_button(actions,"Advance fortnight",advance)
+		else:
+			dash_text(card,"Next opportunity: start of next season.",25)
+			dash_button(card,"Advance fortnight",advance)
 	elif CareerState.can_enter():
 		var event=CareerState.event_at(int(CareerState.data.turn))
 		dash_text(card,event.name,30)
 		dash_text(card,"%d players • %s" % [event.field,CareerState.event_kind(event)],26,Color("b8c9c4"))
-		dash_button(card,"Enter tournament",func(): CareerState.enter_event(); show_dashboard())
-		dash_button(card,"Skip tournament",advance)
+		var actions=HBoxContainer.new()
+		card.add_child(actions)
+		dash_button(actions,"Enter tournament",func(): CareerState.enter_event(); show_dashboard())
+		dash_button(actions,"Skip tournament",advance)
 	else:
 		var event=CareerState.event_at(int(CareerState.data.turn))
 		dash_text(card,"No match scheduled" if event.is_empty() else str(event.name),30)
@@ -306,19 +319,18 @@ func show_dashboard():
 	var training=dash_panel(body)
 	training.get_parent().name="TrainingSummary"
 	var report:Dictionary=CareerState.latest_training_report()
-	dash_text(training,"HOW TRAINING WENT",23,Color("e5bd75"))
+	var gains=0
+	for row in report.get("weeks",[]): gains+=int(row.gain)
+	dash_text(training,"HOW TRAINING WENT" if report.is_empty() else "HOW TRAINING WENT  •  +%d" % gains,23,Color("e5bd75"))
 	if report.is_empty():
 		dash_text(training,"No completed training yet.",27,Color("b8c9c4"))
 	else:
-		var gains=0
 		for row in report.weeks:
-			gains+=int(row.gain)
 			var message=str(row.text)
 			if row.has("skill"):
 				var names=["Long Potting","Break Building","Cue Ball Control","Positional Recovery","Cue Action","Cue Ball Effects","Rest Play","Defense & Escape","Shot Selection","Tempo Control","Endgame"]
 				message=names[int(row.skill)]+": "+("%d → %d" % [row.before,row.after] if int(row.gain)>0 else ("100 • maximum" if int(row.before)>=100 else "%d • unchanged" % int(row.before)))
 			dash_text(training,"W%d  •  %s" % [row.week,message],25,Color("a7e4ba") if int(row.gain)>0 else Color("e2e9e9"))
-		dash_text(training,"Last fortnight • +%d attribute point%s" % [gains,"" if gains==1 else "s"],23,Color("b8c9c4"))
 
 	var month=dash_panel(body)
 	dash_text(month,"UPCOMING MONTH",23,Color("e5bd75"))
@@ -330,9 +342,7 @@ func show_dashboard():
 		dash_text(month,"%02d  •  %s" % [(turn-1)%26+1,message],25,Color("e2e9e9"))
 	if not CareerState.data.history.is_empty():
 		var h=CareerState.data.history.back()
-		var latest=dash_panel(body)
-		dash_text(latest,"LAST RESULT",21,Color("e5bd75"))
-		dash_text(latest,"%d–%d vs %s" % [h.us,h.them,h.opponent],26,Color("a7e4ba") if int(h.us)>int(h.them) else Color("e2e9e9"))
+		dash_text(month,"Last: %d–%d vs %s" % [h.us,h.them,h.opponent],24,Color("a7e4ba") if int(h.us)>int(h.them) else Color("e2e9e9"))
 
 func compact_number(value:int)->String:
 	var absolute=absi(value)
@@ -355,7 +365,7 @@ func dash_text(parent:Control,value:String,font_size:int,color:Color=Color("f1f5
 
 func dash_panel(parent:Control)->VBoxContainer:
 	var p=PanelContainer.new()
-	p.add_theme_stylebox_override("panel",skin(Color("172d2c"),Color("34504b"),16,12))
+	p.add_theme_stylebox_override("panel",skin(Color("172d2c"),Color("34504b"),16,8))
 	p.size_flags_horizontal=Control.SIZE_EXPAND_FILL
 	parent.add_child(p)
 	var v=VBoxContainer.new()

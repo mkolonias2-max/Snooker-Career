@@ -433,7 +433,18 @@ func verify_fixed_dashboard(s):
 	s.data.history.append({"event":"Masters","round":"Final","opponent":"Long opponent name","us":4,"them":3,"turn":16,"break":90})
 	ui.show_dashboard()
 	check(ui.body.get_parent()==ui.root,"Active match dashboard still has no scrolling")
-	check(ui.root.get_combined_minimum_size().y<=1236,"Full active match dashboard fits portrait height")
-	check(ui.root.get_combined_minimum_size().x<=676,"Full active match dashboard fits portrait width")
+	check(ui.root.get_combined_minimum_size().y<=1236,"Full active match dashboard fits portrait height: "+str(ui.root.get_combined_minimum_size()))
+	check(ui.root.get_combined_minimum_size().x<=676,"Full active match dashboard fits portrait width: "+str(ui.root.get_combined_minimum_size()))
+	s.data.event={}
+	s.data.turn=1
+	s.player(0).tour_member=false
+	ui.show_dashboard()
+	check(ui.root.get_combined_minimum_size().y<=1236,"Q School dashboard fits portrait height")
+	s.player(0).tour_member=true
+	ui.show_dashboard()
+	check(ui.root.get_combined_minimum_size().y<=1236,"Tournament entry dashboard fits portrait height")
+	s.player(0).retired=true
+	ui.show_dashboard()
+	check(ui.root.get_combined_minimum_size().y<=1236,"Retirement dashboard fits portrait height")
 	root.remove_child(ui)
 	ui.free()
