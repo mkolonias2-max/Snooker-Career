@@ -41,6 +41,7 @@ var match_requested = false
 var slot = 1
 var menu_seen = false
 var origin_draft:Dictionary={}
+var watch_request:Dictionary={}
 
 
 func _ready():
@@ -66,6 +67,7 @@ func slot_data(n: int) -> Dictionary:
 func select_slot(n: int):
 	slot=n
 	match_requested=false
+	watch_request={}
 	load_career()
 	origin_draft=origin_slot(n)
 
@@ -253,6 +255,7 @@ func new_draw(e: Dictionary, include_player: bool) -> Array:
 			for item in rankings():
 				if int(item.id)!=0 and not entrants.has(int(item.id)) and entrants.size()<int(e.field): entrants.append(int(item.id))
 	# Pad to the next power of two; distribute byes to separate pairs.
+	if entrants.is_empty(): return [-1,-1]
 	var size = 2
 	while size<entrants.size(): size*=2
 	var byes = size-entrants.size()
@@ -312,6 +315,7 @@ func can_play() -> bool:
 
 func advance() -> bool:
 	if active_event() and can_play(): return false
+	while not data.get("spectator_event",{}).is_empty(): advance_spectator_round()
 	var e = event_at(int(data.turn))
 	if not active_event() and not e.is_empty() and int(data.turn)==int(e.absolute_start) and not data.events_done.has(event_key(e)):
 		data.events_done[event_key(e)] = "Skipped" if eligible_field(e).has(0) else "Not qualified"
@@ -390,9 +394,8 @@ func resolve_round(won: bool, played: bool):
 	for i in range(0,previous.size(),2):
 		var a = int(previous[i])
 		var b = int(previous[i+1])
-		var w = (0 if won else opp) if a==0 or b==0 else npc_winner(a,b)
+		var w = (0 if won else opp) if a==0 or b==0 else settle_npc_pair(e,a,b,r)
 		var loser = b if w==a else a
-		if a>0 and b>0: record_npc_match(a,b,w,e.info,r)
 		award(loser,r,e.info)
 		next.append(w)
 		e.results.append({"round":r,"winner":w,"loser":loser})
@@ -400,18 +403,11 @@ func resolve_round(won: bool, played: bool):
 		e.draw = next
 		e.round = r+1
 	else:
-		for future in range(r+1,7):
-			var later: Array = []
-			for i in range(0,next.size(),2):
-				var a = int(next[i])
-				var b = int(next[i+1])
-				var w = npc_winner(a,b)
-				if a>=0 and b>=0: record_npc_match(a,b,w,e.info,future)
-				award(b if w==a else a,future,e.info)
-				later.append(w)
-			next = later
-		award(int(next[0]),7,e.info)
 		data.events_done[event_key(e.info)] = "Champion" if won else ROUND_NAMES[r]
+		if r<6:
+			data.spectator_event={"info":e.info,"draw":next,"round":r+1,"results":e.results.duplicate(true),"watched":{}}
+		else:
+			award(int(next[0]),7,e.info)
 		data.event = {}
 
 func play_skipped_event(e: Dictionary):
@@ -498,9 +494,8 @@ func set_retired(id:int,retire:bool)->bool:
 	else:
 		p["retired_turn"]=0
 		p["comebacks"]=int(p.comebacks)+1
-		if id==0:
-			p["tour_member"]=false
-			p["card_until"]=0
+		p["tour_member"]=false
+		p["card_until"]=0
 		add_longevity_log("%s returned to competition at age %d." % [p.name,age_of(id)])
 	if id==0: save_career()
 	return true
@@ -568,7 +563,7 @@ func annual_development():
 		if not is_retired(id) and is_pro(id): active_count+=1
 	# Keep the tour populated without recycling identities or deleting records.
 	while active_count<(129 if is_pro(0) and not is_retired(0) else 128):
-		add_prospect()
+		qualify_npc()
 		active_count+=1
 
 # Two compact 16-player qualification events in the opening fortnight.
@@ -721,6 +716,7 @@ func ensure_career_systems():
 	for p in data.players: ensure_player_systems(p)
 	if not data.has("finance"):
 		data["finance"]={"cash":5000+int(data.get("earnings",0)),"entries":[],"coach":0,"agent":0,"facility":0,"partner":false,"sponsor":0,"equipment":0}
+	if not data.has("spectator_event"): data["spectator_event"]={}
 	if not data.has("news"): data["news"]=[]
 	if not data.has("match_archive"): data["match_archive"]=[]
 	if not data.has("season_archive"): data["season_archive"]=[]
@@ -870,6 +866,17 @@ func fast_match()->bool:
 func review_tour_cards():
 	var list=rankings()
 	var previous=season()-1
+	var season_points:Dictionary={}
+	for entry in data.ledger:
+		if int(entry.turn)>=(previous-1)*26+1 and int(entry.turn)<int(data.turn):
+			var key=int(entry.id)
+			season_points[key]=int(season_points.get(key,0))+int(entry.points)
+	var wildcard:Array=[]
+	for i in range(64,list.size()):
+		var id=int(list[i].id)
+		if int(season_points.get(id,0))>0: wildcard.append(id)
+	wildcard.sort_custom(func(a,b): return int(season_points.get(a,0))>int(season_points.get(b,0)) if int(season_points.get(a,0))!=int(season_points.get(b,0)) else int(a)<int(b))
+	if wildcard.size()>8: wildcard.resize(8)
 	# Permanent annual snapshots, including all current pros.
 	for i in range(list.size()):
 		var id=int(list[i].id)
@@ -879,7 +886,112 @@ func review_tour_cards():
 		data.season_archive.append({"season":previous,"id":id,"rank":rank,"points":int(list[i].points)})
 		if rank<=64:
 			p.card_until=maxi(int(p.card_until),season())
+		elif wildcard.has(id):
+			p.card_until=maxi(int(p.card_until),season()+1)
 		elif int(p.card_until)<season():
 			p.tour_member=false
 			add_news("%s loses their tour card and may requalify." % p.name)
 	# Remaining places are filled by the annual development/prospect process.
+
+func qualify_npc():
+	var candidates:Array=[]
+	for p in data.players:
+		var id=int(p.id)
+		if id!=0 and not is_pro(id) and not is_retired(id): candidates.append(id)
+	while candidates.size()<8:
+		add_prospect(true)
+		candidates.append(data.players.size()-1)
+	candidates=shuffled(candidates).slice(0,8)
+	while candidates.size()>1:
+		var winners:Array=[]
+		for i in range(0,candidates.size(),2): winners.append(npc_winner(int(candidates[i]),int(candidates[i+1])))
+		candidates=winners
+	var p=player(int(candidates[0]))
+	p.tour_member=true
+	p.card_until=season()+1
+	add_longevity_log("%s, age %d, earns a tour card through simulated Q School." % [p.name,age_of(int(p.id))])
+
+func tournament_view()->Dictionary:
+	if active_event(): return data.event
+	return data.get("spectator_event",{})
+
+func watched_key(a:int,b:int,r:int)->String:
+	return "%d:%d:%d" % [r,mini(a,b),maxi(a,b)]
+
+func can_watch_pair(a:int,b:int)->bool:
+	var bracket=tournament_view()
+	if bracket.is_empty() or event_kind(bracket.info)=="Qualification" or a<=0 or b<=0: return false
+	var draw:Array=bracket.draw
+	for i in range(0,draw.size(),2):
+		if int(draw[i])==a and int(draw[i+1])==b:
+			return not bracket.get("watched",{}).has(watched_key(a,b,int(bracket.round)))
+	return false
+
+func request_watch(a:int,b:int)->bool:
+	if not can_watch_pair(a,b): return false
+	var bracket=tournament_view()
+	watch_request={"a":a,"b":b,"round":int(bracket.round),"event":str(bracket.info.name),"best_of":int(bracket.info.formats[int(bracket.round)])}
+	match_requested=false
+	return true
+
+func save_watch_result(fa:int,fb:int,metrics:Dictionary):
+	if watch_request.is_empty(): return
+	var req=watch_request.duplicate()
+	watch_request={}
+	var a=int(req.a)
+	var b=int(req.b)
+	if fa==fb or not can_watch_pair(a,b): return
+	var bracket=tournament_view()
+	if not bracket.has("watched"): bracket["watched"]={}
+	bracket.watched[watched_key(a,b,int(req.round))]={"fa":fa,"fb":fb,"metrics":metrics}
+	save_career()
+
+func settle_npc_pair(bracket:Dictionary,a:int,b:int,r:int)->int:
+	if a<0: return b
+	if b<0: return a
+	var key=watched_key(a,b,r)
+	var result:Dictionary=bracket.get("watched",{}).get(key,{})
+	if not result.is_empty():
+		var fa=int(result.fa)
+		var fb=int(result.fb)
+		record_result(a,b,fa,fb,bracket.info,r,result.metrics)
+		return a if fa>fb else b
+	var winner=npc_winner(a,b)
+	record_npc_match(a,b,winner,bracket.info,r)
+	return winner
+
+func advance_spectator_round()->bool:
+	var bracket:Dictionary=data.get("spectator_event",{})
+	if bracket.is_empty(): return false
+	var r=int(bracket.round)
+	var draw:Array=bracket.draw
+	var next:Array=[]
+	for i in range(0,draw.size(),2):
+		var a=int(draw[i])
+		var b=int(draw[i+1])
+		var winner=settle_npc_pair(bracket,a,b,r)
+		var loser=b if winner==a else a
+		award(loser,r,bracket.info)
+		bracket.results.append({"round":r,"winner":winner,"loser":loser})
+		next.append(winner)
+	if r==6:
+		award(int(next[0]),7,bracket.info)
+		data.spectator_event={}
+	else:
+		bracket.round=r+1
+		bracket.draw=next
+		bracket.watched={}
+	save_career()
+	return true
+
+func location_for(event:Dictionary)->String:
+	var n=str(event.name)
+	if n in ["Shanghai Masters","China Open","Wuhan Open","Shenzhen Open","International Championship","World Open"]: return "China"
+	if n=="German Masters": return "Germany"
+	if n=="World Championship": return "Sheffield • Crucible"
+	if n=="Masters": return "London"
+	if n=="UK Championship": return "York"
+	if n=="Northern Ireland Open": return "Northern Ireland"
+	if n=="Scottish Open": return "Scotland"
+	if n=="Welsh Open": return "Wales"
+	return "United Kingdom"

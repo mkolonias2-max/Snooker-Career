@@ -65,6 +65,10 @@ var cue_in_hand=false
 var messages: Array[String] = []
 var seed_value = 0
 var career_match = false
+var watch_match=false
+var watch_info:Dictionary={}
+var frame_seconds=0.0
+var timed_frame=false
 var career_skills: Array = []
 var previous_snapshot: Dictionary = {}
 var career_names = ["You","Opponent"]
@@ -77,11 +81,17 @@ func _ready():
 	seed_value = int(Time.get_unix_time_from_system())
 	sim.rng.seed = seed_value
 	career_match = CareerState.match_requested and CareerState.can_play()
+	watch_match=not career_match and not CareerState.watch_request.is_empty()
+	if watch_match:
+		watch_info=CareerState.watch_request.duplicate(true)
+		career_skills=[CareerState.effective_skills(int(watch_info.a)),CareerState.effective_skills(int(watch_info.b))]
+		career_names=[CareerState.player(int(watch_info.a)).name,CareerState.player(int(watch_info.b)).name]
 	if career_match:
 		var opponent = CareerState.player(CareerState.opponent_id())
 		career_skills = [CareerState.effective_skills(0),CareerState.effective_skills(CareerState.opponent_id())]
 		previous_snapshot = CareerState.data.get("match_snapshot",{}).duplicate(true)
 		career_names = [CareerState.player(0).name,opponent.name]
+	timed_frame=(career_match and str(CareerState.data.event.info.name)=="Shoot Out") or (watch_match and str(watch_info.event)=="Shoot Out")
 	make_world()
 	make_ui()
 	start_match()
@@ -158,6 +168,12 @@ func make_ui():
 				checkpoint()
 				get_tree().change_scene_to_file("res://Career.tscn")
 		)
+	elif watch_match:
+		label(settings,str(watch_info.event)+" • Spectator",22)
+		return_button=button(settings,"Exit spectator",func():
+			CareerState.watch_request={}
+			get_tree().change_scene_to_file("res://Career.tscn")
+		)
 	else:
 		label(settings,"YOU",18)
 		player_select = option(settings,NAMES,1)
@@ -203,6 +219,8 @@ func make_ui():
 func start_match():
 	if career_match:
 		target_frames = int((CareerState.best_of()+1)/2)
+	elif watch_match:
+		target_frames=int((int(watch_info.best_of)+1)/2)
 	else:
 		selected = [player_select.selected,opponent_select.selected]
 		target_frames = length_select.selected+2
@@ -216,6 +234,7 @@ func start_match():
 	begin_frame()
 
 func begin_frame():
+	frame_seconds=0.0
 	pre_stroke={}
 	free_ball_available=false
 	free_nomination=-1
@@ -240,7 +259,7 @@ func begin_frame():
 	update_score()
 
 func who(i: int) -> String:
-	return career_names[i] if career_match else ("You" if i==0 else "Opponent")
+	return career_names[i] if career_match or watch_match else ("You" if i==0 else "Opponent")
 
 func say(s: String):
 	messages.append(s)
@@ -259,7 +278,7 @@ func update_score():
 	score_label.text = "%s  %d   [%d – %d]   %d  %s" % [who(0),scores[0],frames[0],frames[1],scores[1],who(1)]
 	var target = "colour" if phase==0 else BALL_NAMES[phase]
 	status_label.text = "Best of %d   •   %s   •   %s on   •   Break %d   •   %d reds" % [target_frames*2-1,who(active),target,current_break,sim.reds()]
-	skill_label.text = "%s vs %s   |   Highest breaks %d / %d" % [who(0) if career_match else NAMES[selected[0]],who(1) if career_match else NAMES[selected[1]],high_break[0],high_break[1]]
+	skill_label.text = "%s vs %s   |   Highest breaks %d / %d" % [who(0) if career_match or watch_match else NAMES[selected[0]],who(1) if career_match or watch_match else NAMES[selected[1]],high_break[0],high_break[1]]
 	if not between_frames and not match_over:
 		var remaining=sim.points_remaining(phase)
 		var behind=0 if scores[0]<scores[1] else 1
@@ -274,7 +293,10 @@ func update_score():
 	skill_label.text+="   |   Engine r"+ENGINE_REVISION
 	shot_button.disabled = shot_in_progress or match_over
 	safety_button.disabled = shot_in_progress or between_frames or match_over or active!=0
-	if career_match: return_button.disabled=shot_in_progress
+	if career_match or watch_match: return_button.disabled=shot_in_progress
+	if watch_match: safety_button.disabled=true
+	if timed_frame: status_label.text+="  •  %d s remaining" % maxi(0,600-int(frame_seconds))
+	if target_frames>=10: status_label.text+="  •  Session %d" % (int((frames[0]+frames[1])/8)+1)
 
 func toggle_auto():
 	if match_over: return
@@ -283,7 +305,7 @@ func toggle_auto():
 	if automatic and not shot_in_progress: delay = 0.0
 
 func choose_safety():
-	if active!=0 or shot_in_progress or between_frames or match_over: return
+	if watch_match or active!=0 or shot_in_progress or between_frames or match_over: return
 	force_safety = true
 	next_shot()
 
@@ -302,11 +324,16 @@ func next_shot():
 	if legal.is_empty():
 		finish_frame()
 		return
-	var skills: Array = career_skills[active] if career_match else SKILLS[selected[active]]
+	if timed_frame and frame_seconds>=600 and scores[0]!=scores[1]:
+		finish_frame()
+		return
+	var skills: Array = career_skills[active] if career_match or watch_match else SKILLS[selected[active]]
 	if career_match:
 		var id=0 if active==0 else CareerState.opponent_id()
 		var pressure=frames[0]==target_frames-1 and frames[1]==target_frames-1
 		skills=CareerState.effective_skills(id,pressure)
+	elif watch_match:
+		skills=CareerState.effective_skills(int(watch_info.a) if active==0 else int(watch_info.b))
 	if check_concession(): 
 		checkpoint()
 		return
@@ -341,6 +368,7 @@ func next_shot():
 	sim.strike(plan.dir,plan.speed,plan.spin)
 	shot_in_progress = true
 	shot_count += 1
+	if timed_frame: frame_seconds+=sim.rng.randf_range(7.0,15.0) if frame_seconds<300 else sim.rng.randf_range(5.0,10.0)
 	update_score()
 
 func _process(delta):
@@ -365,7 +393,7 @@ func _process(delta):
 			next_shot()
 
 func skills_for(i:int)->Array:
-	return career_skills[i] if career_match else SKILLS[selected[i]]
+	return career_skills[i] if career_match or watch_match else SKILLS[selected[i]]
 
 func capture_stroke():
 	pre_stroke={"balls":sim.balls.duplicate(true),"phase":phase,"remaining":sim.points_remaining(phase),"deficit":absi(scores[0]-scores[1]),"in_hand":cue_in_hand}
@@ -482,7 +510,7 @@ func resolve_shot():
 		if i==free or (value>1 and (phase<=1 or foul>0)): sim.respot(i)
 	free_nomination=-1
 	free_ball_available=false
-	if career_match:
+	if career_match or watch_match:
 		var stats=metrics_for(active)
 		if planned_pot:
 			stats.attempts=int(stats.attempts)+1
@@ -570,6 +598,14 @@ func finish_frame(forced_winner:int=-1):
 			CareerState.complete_match(winner==0,frames[0],frames[1],high_break[0],details)
 			return_button.disabled = false
 			return_button.text="Return to career"
+		elif watch_match:
+			var details={str(int(watch_info.a)):metrics_for(0),str(int(watch_info.b)):metrics_for(1)}
+			CareerState.save_watch_result(frames[0],frames[1],details)
+			return_button.text="Return to career"
+	elif target_frames>=10 and (frames[0]+frames[1])%8==0:
+		automatic=false
+		mode_button.text="Play"
+		say("Session complete — resume when ready.")
 	sync_meshes()
 	update_score()
 
@@ -577,7 +613,7 @@ func checkpoint():
 	if not career_match or match_over or shot_in_progress: return
 	var balls: Array=[]
 	for b in sim.balls: balls.append({"value":b.value,"x":b.p.x,"y":b.p.y,"live":b.live})
-	CareerState.data["match_snapshot"]={"engine_revision":ENGINE_REVISION,"metrics":match_metrics.duplicate(true),"miss_sequence":miss_sequence,"miss_warning":miss_warning,"free_ball_available":free_ball_available,"cue_in_hand":cue_in_hand,"balls":balls,"scores":scores.duplicate(),"frames":frames.duplicate(),"active":active,"phase":phase,"nominated":nominated,"current_break":current_break,"high_break":high_break.duplicate(),"shot_count":shot_count,"between_frames":between_frames,"rng_state":str(sim.rng.state),"messages":Array(messages)}
+	CareerState.data["match_snapshot"]={"engine_revision":ENGINE_REVISION,"metrics":match_metrics.duplicate(true),"frame_seconds":frame_seconds,"miss_sequence":miss_sequence,"miss_warning":miss_warning,"free_ball_available":free_ball_available,"cue_in_hand":cue_in_hand,"balls":balls,"scores":scores.duplicate(),"frames":frames.duplicate(),"active":active,"phase":phase,"nominated":nominated,"current_break":current_break,"high_break":high_break.duplicate(),"shot_count":shot_count,"between_frames":between_frames,"rng_state":str(sim.rng.state),"messages":Array(messages)}
 	CareerState.save_career()
 
 func restore_match(s: Dictionary):
@@ -595,6 +631,7 @@ func restore_match(s: Dictionary):
 	high_break=[int(s.high_break[0]),int(s.high_break[1])]
 	shot_count=int(s.shot_count)
 	match_metrics=s.get("metrics",{}).duplicate(true)
+	frame_seconds=float(s.get("frame_seconds",0.0))
 	between_frames=bool(s.between_frames)
 	miss_sequence=int(s.get("miss_sequence",0))
 	miss_warning=bool(s.get("miss_warning",false))

@@ -251,6 +251,7 @@ func show_dashboard():
 		txt(p,"Fortnight %d  |  %s" % [(t-1)%26+1,message],20)
 	var card = panel(body)
 	if CareerState.active_event():
+		btn(card,"View tournament bracket",show_bracket)
 		var e: Dictionary = CareerState.data.event
 		var opponent = CareerState.player(CareerState.opponent_id())
 		txt(card,e.info.name+"  •  "+CareerState.ROUND_NAMES[int(e.round)],26)
@@ -263,6 +264,11 @@ func show_dashboard():
 			if CareerState.data.get("match_snapshot",{}).is_empty(): btn(card,"Simulate match (fast)",func(): CareerState.fast_match(); show_dashboard())
 		else:
 			btn(card,"Advance to next fortnight",advance)
+	elif not CareerState.data.get("spectator_event",{}).is_empty():
+		txt(card,"TOURNAMENT CONTINUES",24)
+		txt(card,str(CareerState.data.spectator_event.info.name)+" • "+CareerState.ROUND_NAMES[int(CareerState.data.spectator_event.round)],20)
+		btn(card,"Watch matches / view bracket",show_bracket)
+		btn(card,"Simulate remaining tournament and advance",advance)
 	elif not CareerState.is_pro(0) and not CareerState.is_retired(0):
 		txt(card,"Q SCHOOL",26)
 		txt(card,"Two 16-player events per season. Win four best-of-seven matches in one event to earn your professional tour card.",18)
@@ -312,7 +318,7 @@ func show_schedule():
 		p.add_child(r)
 		var n = txt(r,"%02d–%02d  |  %s" % [item.start,item.start+item.duration-1,item.name],22)
 		n.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		txt(r,CareerState.event_kind(item).to_upper()+"  •  %d players" % item.field+("  •  "+result if not result.is_empty() else ""),18,Color("a7c7b7"))
+		txt(r,CareerState.event_kind(item).to_upper()+"  •  "+CareerState.location_for(item)+"  •  %d players" % item.field+("  •  "+result if not result.is_empty() else ""),18,Color("a7c7b7"))
 		txt(r,CareerState.eligibility(item),16,Color("9fb5b7"))
 		if absolute==int(CareerState.data.turn) and CareerState.can_enter():
 			btn(r,"Enter",func(): CareerState.enter_event(); show_dashboard())
@@ -676,3 +682,28 @@ func show_tour_profile(id:int):
 		txt(results,"%s — %s %d–%d %s" % [row.event,CareerState.player(int(row.a)).name,row.fa,row.fb,CareerState.player(int(row.b)).name],18)
 		shown+=1
 		if shown>=15: break
+
+func show_bracket():
+	tab="Schedule"
+	var bracket=CareerState.tournament_view()
+	if bracket.is_empty(): show_dashboard(); return
+	clear_screen(str(bracket.info.name),CareerState.ROUND_NAMES[int(bracket.round)]+" • "+CareerState.location_for(bracket.info))
+	btn(body,"Back to dashboard",show_dashboard)
+	if not CareerState.active_event():
+		btn(body,"Simulate this round",func(): CareerState.advance_spectator_round(); show_bracket())
+	var draw:Array=bracket.draw
+	for i in range(0,draw.size(),2):
+		var a=int(draw[i])
+		var b=int(draw[i+1])
+		var p=panel(body)
+		var name_a="Bye" if a<0 else str(CareerState.player(a).name)
+		var name_b="Bye" if b<0 else str(CareerState.player(b).name)
+		txt(p,"%s vs %s" % [name_a,name_b],21)
+		var key=CareerState.watched_key(a,b,int(bracket.round))
+		var result:Dictionary=bracket.get("watched",{}).get(key,{})
+		if not result.is_empty(): txt(p,"Completed: %d–%d" % [result.fa,result.fb],19,Color("a7e4ba"))
+		elif CareerState.can_watch_pair(a,b):
+			btn(p,"Watch in 3D",func():
+				if CareerState.request_watch(a,b): get_tree().change_scene_to_file("res://Main.tscn")
+			)
+		elif a==0 or b==0: txt(p,"Your match",18,Color("a7e4ba"))

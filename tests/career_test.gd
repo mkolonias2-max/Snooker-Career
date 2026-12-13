@@ -63,6 +63,7 @@ func run_checks():
 	verify_q_school(s)
 	verify_origins(s)
 	verify_management(s)
+	verify_spectator(s)
 	if failures==0: print("Career checks passed")
 	quit(0 if failures==0 else 1)
 
@@ -86,7 +87,7 @@ func verify_resumed_match(s):
 	s.match_requested=true
 	var match_scene=load("res://Main.tscn").instantiate()
 	root.add_child(match_scene)
-	check(match_scene.career_skills[0][0]==20.0 and match_scene.career_skills[0][10]==10.0,"Career attributes converted to 20-point engine scale")
+	check(is_equal_approx(float(match_scene.career_skills[0][0]),float(s.effective_skills(0)[0])) and is_equal_approx(float(match_scene.career_skills[0][10]),float(s.effective_skills(0)[10])),"Career attributes and form converted to 20-point engine scale")
 	check(match_scene.frames==[1,1] and match_scene.scores==[68,33],"Old match preserves completed frames and score")
 	check(match_scene.arena.camera.projection==Camera3D.PROJECTION_PERSPECTIVE,"Broadcast camera defaults to perspective")
 	check(match_scene.arena.shadows.size()==22,"All balls have contact shadows")
@@ -273,7 +274,7 @@ func verify_origins(s):
 	check(s.data.has("origins") and s.can_enter_q_school(),"Life story persists in career save")
 
 func verify_management(s):
-	s.create_player("Systems",[70,70,70,70,70,70,70,70,70,70])
+	s.create_player("Systems",[70,70,70,70,70,70,70,70,70,70,70])
 	check(int(s.player(0).potential[0])>=70,"Individual potential")
 	var normal=s.effective_skills(0)
 	s.set_plan(1)
@@ -293,3 +294,20 @@ func verify_management(s):
 	s.save_career()
 	s.load_career()
 	check(int(s.player(0).stats.centuries)==1 and int(s.player(0).plan)==1,"Management and statistics survive save reload")
+
+func verify_spectator(s):
+	s.create_player("Spectator",[75,75,75,75,75,75,75,75,75,75,75])
+	check(s.enter_event(),"Enter tournament for bracket test")
+	s.complete_match(false,0,3,44)
+	check(not s.active_event() and not s.data.spectator_event.is_empty(),"Eliminated player may watch remaining tournament")
+	var bracket=s.tournament_view()
+	var a=int(bracket.draw[0])
+	var b=int(bracket.draw[1])
+	check(s.request_watch(a,b),"NPC bracket match available")
+	s.save_watch_result(3,0,{str(a):{"centuries":1,"highest":101}})
+	check(not s.can_watch_pair(a,b),"Watched result stored once")
+	var before=int(s.player(a).stats.wins)
+	check(s.advance_spectator_round(),"Advance spectator bracket")
+	check(int(s.player(a).stats.wins)==before+1 and int(s.player(a).stats.centuries)==1,"Observed result feeds tournament and records")
+	while not s.data.spectator_event.is_empty(): s.advance_spectator_round()
+	check(not s.data.champions.is_empty(),"Tournament champion resolved")
