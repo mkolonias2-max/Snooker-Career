@@ -49,6 +49,7 @@ var messages: Array[String] = []
 var seed_value = 0
 var career_match = false
 var career_skills: Array = []
+var previous_snapshot: Dictionary = {}
 var career_names = ["You","Opponent"]
 var return_button: Button
 
@@ -61,11 +62,14 @@ func _ready():
 	career_match = CareerState.match_requested and CareerState.can_play()
 	if career_match:
 		var opponent = CareerState.player(CareerState.opponent_id())
-		career_skills = [CareerState.player(0).skills,opponent.skills]
+		career_skills = [CareerState.player(0).skills.map(func(v): return float(v)/5.0),opponent.skills.map(func(v): return float(v)/5.0)]
+		previous_snapshot = CareerState.data.get("match_snapshot",{}).duplicate(true)
 		career_names = [CareerState.player(0).name,opponent.name]
 	make_world()
 	make_ui()
 	start_match()
+	if career_match and not previous_snapshot.is_empty(): restore_match(previous_snapshot)
+	checkpoint()
 
 func material(c: Color, roughness: float = 0.8) -> StandardMaterial3D:
 	var m = StandardMaterial3D.new()
@@ -175,8 +179,11 @@ func make_ui():
 	topcol.add_child(settings)
 	if career_match:
 		label(settings,CareerState.data.event.info.name+"  •  "+CareerState.ROUND_NAMES[int(CareerState.data.event.round)],22)
-		return_button = button(settings,"Return to career",func(): get_tree().change_scene_to_file("res://Career.tscn"))
-		return_button.disabled = true
+		return_button = button(settings,"Save & exit",func():
+			if not shot_in_progress:
+				checkpoint()
+				get_tree().change_scene_to_file("res://Career.tscn")
+		)
 	else:
 		label(settings,"YOU",18)
 		player_select = option(settings,NAMES,1)
@@ -275,6 +282,7 @@ func update_score():
 	skill_label.text = "%s vs %s   |   Highest breaks %d / %d" % [who(0) if career_match else NAMES[selected[0]],who(1) if career_match else NAMES[selected[1]],high_break[0],high_break[1]]
 	shot_button.disabled = shot_in_progress or match_over
 	safety_button.disabled = shot_in_progress or between_frames or match_over or active!=0
+	if career_match: return_button.disabled=shot_in_progress
 
 func toggle_auto():
 	if match_over: return
@@ -291,6 +299,7 @@ func next_shot():
 	if match_over or shot_in_progress: return
 	if between_frames:
 		begin_frame()
+		checkpoint()
 		return
 	var legal: Array[int] = []
 	for i in range(1,sim.balls.size()):
@@ -302,7 +311,9 @@ func next_shot():
 		finish_frame()
 		return
 	var skills: Array = career_skills[active] if career_match else SKILLS[selected[active]]
-	var plan = sim.plan(legal,skills,force_safety or shot_count==0)
+	var remaining = sim.reds()*8+27 if phase<=1 else int((phase+7)*(8-phase)/2)
+	var must_attack = scores[1-active]-scores[active]>remaining-8 or shot_count>120
+	var plan = sim.plan(legal,skills,force_safety or shot_count==0,must_attack)
 	force_safety = false
 	nominated = sim.balls[plan.i].value
 	var description = "attempts the %s" % BALL_NAMES[nominated] if plan.pot else "plays safe / escape on %s" % BALL_NAMES[nominated]
@@ -325,6 +336,7 @@ func _process(delta):
 			accumulator = 0.0
 			shot_in_progress = false
 			resolve_shot()
+			checkpoint()
 			delay = 0.65
 	elif automatic and not match_over:
 		delay -= delta*minf(speed,8.0)
@@ -403,5 +415,34 @@ func finish_frame():
 		if career_match:
 			CareerState.complete_match(winner==0,frames[0],frames[1],high_break[0])
 			return_button.disabled = false
+			return_button.text="Return to career"
+	sync_meshes()
+	update_score()
+
+func checkpoint():
+	if not career_match or match_over or shot_in_progress: return
+	var balls: Array=[]
+	for b in sim.balls: balls.append({"value":b.value,"x":b.p.x,"y":b.p.y,"live":b.live})
+	CareerState.data["match_snapshot"]={"balls":balls,"scores":scores.duplicate(),"frames":frames.duplicate(),"active":active,"phase":phase,"nominated":nominated,"current_break":current_break,"high_break":high_break.duplicate(),"shot_count":shot_count,"between_frames":between_frames,"rng_state":str(sim.rng.state),"messages":Array(messages)}
+	CareerState.save_career()
+
+func restore_match(s: Dictionary):
+	sim.balls.clear()
+	for b in s.balls:
+		sim.add_ball(int(b.value),Vector2(float(b.x),float(b.y)))
+		sim.balls.back().live=bool(b.live)
+	sim.moving=false
+	scores=[int(s.scores[0]),int(s.scores[1])]
+	frames=[int(s.frames[0]),int(s.frames[1])]
+	active=int(s.active)
+	phase=int(s.phase)
+	nominated=int(s.nominated)
+	current_break=int(s.current_break)
+	high_break=[int(s.high_break[0]),int(s.high_break[1])]
+	shot_count=int(s.shot_count)
+	between_frames=bool(s.between_frames)
+	sim.rng.state=int(str(s.rng_state))
+	messages.assign(s.messages)
+	say("Match resumed.")
 	sync_meshes()
 	update_score()

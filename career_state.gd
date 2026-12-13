@@ -2,6 +2,7 @@ extends Node
 
 const SKILL_NAMES = ["Long Potting","Break-Building Efficiency","Cue Ball Control","Positional Recovery","Cue Action","Cue Ball Effects Strength","Rest Play / Bridging","Defense & Escape","Shot Selection","Tempo Control","Endgame (Colours)"]
 const SAVE_PATH = "user://career_v1.json"
+const Roster = preload("res://real_roster.gd")
 const ROUND_NAMES = ["Last 128","Last 64","Last 32","Last 16","Quarter-final","Semi-final","Final"]
 const POINTS = [360,600,1000,1600,2500,4000,6000,10000]
 # Official 2026/27 event roster; compressed game dates, estimated prize tables.
@@ -32,6 +33,8 @@ const CALENDAR = [
 var data: Dictionary = {}
 var rng = RandomNumberGenerator.new()
 var match_requested = false
+var slot = 1
+var menu_seen = false
 
 func _ready():
 	rng.randomize()
@@ -40,34 +43,88 @@ func _ready():
 func exists() -> bool:
 	return data.has("players") and data.has("turn")
 
+func slot_path(n: int) -> String:
+	return SAVE_PATH if n==1 else "user://career_slot_%d.json" % n
+
+func slot_data(n: int) -> Dictionary:
+	var path = slot_path(n)
+	for candidate in [path,path+".bak"]:
+		if not FileAccess.file_exists(candidate): continue
+		var f = FileAccess.open(candidate,FileAccess.READ)
+		if f==null: continue
+		var parsed = JSON.parse_string(f.get_as_text())
+		if parsed is Dictionary and parsed.has("players") and parsed.has("turn"): return parsed
+	return {}
+
+func select_slot(n: int):
+	slot=n
+	match_requested=false
+	load_career()
+
 func load_career():
-	if not FileAccess.file_exists(SAVE_PATH): return
-	var file = FileAccess.open(SAVE_PATH,FileAccess.READ)
-	if file == null: return
-	var parsed = JSON.parse_string(file.get_as_text())
-	if parsed is Dictionary and parsed.get("version",0)==1 and parsed.has("players"):
-		data = parsed
-		if not data.has("earnings"): data["earnings"] = 0
-		if not data.has("champions"): data["champions"] = []
+	data=slot_data(slot)
+	if data.is_empty(): return
+	if not data.has("earnings"): data["earnings"]=0
+	if not data.has("champions"): data["champions"]=[]
+	if not data.has("skill_scale"):
+		for p in data.players:
+			for i in range(11): p.skills[i]=int(p.skills[i])*5
+		data["skill_scale"]=100
+	# Preserve existing career identities and historical results on migration.
+	ensure_training()
+	if data.has("rng_state"): rng.state=int(str(data.rng_state))
 
 func save_career():
-	var file = FileAccess.open(SAVE_PATH,FileAccess.WRITE)
-	if file != null: file.store_string(JSON.stringify(data))
+	if not exists(): return
+	data["rng_state"]=str(rng.state)
+	var path=slot_path(slot)
+	var file=FileAccess.open(path+".tmp",FileAccess.WRITE)
+	if file==null: return
+	file.store_string(JSON.stringify(data))
+	file.close()
+	var absolute=ProjectSettings.globalize_path(path)
+	if FileAccess.file_exists(path):
+		if FileAccess.file_exists(path+".bak"): DirAccess.remove_absolute(absolute+".bak")
+		DirAccess.rename_absolute(absolute,absolute+".bak")
+	DirAccess.rename_absolute(absolute+".tmp",absolute)
+
+func ensure_training():
+	if not data.has("training_focus"): data["training_focus"]=[-1,-1]
+	if not data.has("training_log"): data["training_log"]=[]
+	if not data.has("match_snapshot"): data["match_snapshot"]={}
+
+func set_training(week: int,skill: int):
+	ensure_training()
+	data.training_focus[week]=skill
+	save_career()
+
+func train_fortnight():
+	ensure_training()
+	for week in range(2):
+		var skill=int(data.training_focus[week])
+		if skill<0 or skill>=11: continue
+		var level=int(player(0).skills[skill])
+		var chance=clampf(0.94-float(level)*0.0075,0.12,0.90)
+		var gain=1 if level<100 and rng.randf()<chance else 0
+		player(0).skills[skill]=mini(100,level+gain)
+		var report="%s: %d → %d" % [SKILL_NAMES[skill],level,level+gain] if gain>0 else SKILL_NAMES[skill]+(": already at maximum" if level==100 else ": no improvement")
+		data.training_log.append({"turn":int(data.turn),"week":week+1,"text":report})
+	while data.training_log.size()>104: data.training_log.pop_front()
 
 func create_player(player_name: String, ratings: Array):
-	data = {"version":1,"turn":1,"players":[],"ledger":[],"events_done":{},"event":{},"history":[],"wins":0,"losses":0,"earnings":0,"champions":[]}
+	data = {"version":1,"skill_scale":100,"turn":1,"players":[],"ledger":[],"events_done":{},"event":{},"history":[],"wins":0,"losses":0,"earnings":0,"champions":[]}
 	data.players.append({"id":0,"name":player_name,"age":17,"skills":ratings.duplicate()})
-	var first = ["Jack","Oliver","Rhys","Liam","Viktor","Marco","Tom","Dylan","Mason","Jamie","Kacper","Hugo","Jonas","Gareth","Callum","Rafi"]
-	var last = ["Maddock","Harland","Sarenko","Bellini","Ellison","Mercer","Kydd","Keel","Nowak","Langlois","Bremer","Vale","Rowe","Qureshi","Doyle","Parker"]
-	for i in range(1,128):
-		var base = clampf(17.5-float(i)*0.065,8.5,18.0)
-		var skills: Array = []
-		for k in range(11): skills.append(clampi(roundi(rng.randfn(base,2.1)),1,20))
-		var n = first[(i-1)%first.size()]+" "+last[(int((i-1)/first.size())+(i-1)%first.size())%last.size()]
-		data.players.append({"id":i,"name":n,"age":rng.randi_range(20,51),"skills":skills})
-		var historical = maxi(500,roundi(105000.0*pow(1.0-float(i)/128.0,2.1))+500)
+	for i in range(Roster.NAMES.size()):
+		var baseline=clampf(91.0-float(i)*0.25,59.0,94.0)
+		var skills: Array=[]
+		for k in range(11): skills.append(clampi(roundi(rng.randfn(baseline,5.5)),35,99))
+		var n: String=Roster.NAMES[i]
+		if Roster.PROFILES.has(n): skills=Roster.PROFILES[n].duplicate()
+		data.players.append({"id":i+1,"name":n,"age":Roster.AGES[i],"skills":skills})
+		var historical=maxi(500,roundi(105000.0*pow(1.0-float(i+1)/129.0,2.1))+500)
 		for j in range(8):
-			data.ledger.append({"id":i,"points":int(historical/8),"turn":-rng.randi_range(0,51)})
+			data.ledger.append({"id":i+1,"points":int(historical/8),"turn":-rng.randi_range(0,51)})
+	ensure_training()
 	save_career()
 
 func season() -> int:
@@ -123,7 +180,9 @@ func eligible_field(e: Dictionary) -> Array:
 	var rule = str(e.get("entry","open"))
 	var result: Array = []
 	if rule=="open":
-		for i in range(data.players.size()): result.append(i)
+		result.append(0)
+		for item in rankings():
+			if int(item.id)!=0 and result.size()<n: result.append(int(item.id))
 		return result
 	if rule=="champions":
 		for item in data.get("champions",[]):
@@ -161,7 +220,11 @@ func shuffled(draw: Array) -> Array:
 
 func new_draw(e: Dictionary, include_player: bool) -> Array:
 	var entrants = eligible_field(e)
-	if not include_player: entrants.erase(0)
+	if not include_player:
+		entrants.erase(0)
+		if str(e.get("entry","open"))=="open":
+			for item in rankings():
+				if int(item.id)!=0 and not entrants.has(int(item.id)) and entrants.size()<int(e.field): entrants.append(int(item.id))
 	# Pad to the next power of two; distribute byes to separate pairs.
 	var size = 2
 	while size<entrants.size(): size*=2
@@ -221,6 +284,7 @@ func advance() -> bool:
 	if not active_event() and not e.is_empty() and int(data.turn)==int(e.absolute_start) and not data.events_done.has(event_key(e)):
 		data.events_done[event_key(e)] = "Skipped" if eligible_field(e).has(0) else "Not qualified"
 		play_skipped_event(e)
+	train_fortnight()
 	data.turn = int(data.turn)+1
 	save_career()
 	return true
@@ -233,7 +297,7 @@ func average(id: int) -> float:
 func npc_winner(a: int,b: int) -> int:
 	if a<0: return b
 	if b<0: return a
-	var probability = clampf(0.5+(average(a)-average(b))*0.065,0.12,0.88)
+	var probability = clampf(0.5+(average(a)-average(b))*0.013,0.12,0.88)
 	return a if rng.randf()<probability else b
 
 func award(id: int,round_index: int,event: Dictionary):
@@ -255,6 +319,7 @@ func complete_match(won: bool, our_frames: int, their_frames: int, high_break: i
 	var key = "wins" if won else "losses"
 	data[key] = int(data[key])+1
 	resolve_round(won,true)
+	data["match_snapshot"]={}
 	match_requested = false
 	save_career()
 

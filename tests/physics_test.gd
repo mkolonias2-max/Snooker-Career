@@ -44,5 +44,19 @@ func _initialize():
 	settle(b)
 	for i in range(a.balls.size()):
 		check(a.balls[i].p==b.balls[i].p and a.balls[i].live==b.balls[i].live,"Fixed-step repeatability")
+	var made=0
+	for k in range(40):
+		var trial=Sim.new()
+		trial.rng.seed=k+10
+		trial.add_ball(0,Vector2(-0.15,0.05))
+		trial.add_ball(1,Vector2(0,0.48))
+		var legal: Array[int]=[1]
+		var plan=trial.plan(legal,[15,16,15,15,16,15,15,15,16,15,15])
+		check(plan.pot,"Routine red selected as pot")
+		trial.strike(plan.dir,plan.speed,plan.spin)
+		settle(trial)
+		if trial.sunk.has(1) and not trial.sunk.has(0): made+=1
+	print("Routine pot conversion: %d/40" % made)
+	check(made>=34,"Routine pot conversion >=85%")
 	if failures==0: print("Physics checks passed")
 	quit(0 if failures==0 else 1)

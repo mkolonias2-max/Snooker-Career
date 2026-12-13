@@ -18,12 +18,10 @@ func _ready():
 	rng.randomize()
 	theme = Theme.new()
 	theme.default_font_size = 20
-	if CareerState.exists():
+	if CareerState.menu_seen and CareerState.exists():
 		show_dashboard()
 	else:
-		rolled.resize(11)
-		rolled.fill(-1)
-		show_creation()
+		show_saves()
 
 func clear_screen(title: String, subtitle: String):
 	for child in get_children():
@@ -48,14 +46,20 @@ func clear_screen(title: String, subtitle: String):
 	header.add_child(heading)
 	txt(heading,title,32,Color("d9f4e3"))
 	txt(heading,subtitle,17,Color("9fb5b7"))
-	if CareerState.exists():
+	if CareerState.exists() and tab!="Saves" and tab!="Creation":
 		var nav = HBoxContainer.new()
 		header.add_child(nav)
-		for t in ["Dashboard","Schedule","Rankings","Profile","History"]:
+		for t in ["Dashboard","Schedule","Rankings","Profile"]:
 			var n = btn(nav,t,func(): navigate(t))
 			n.custom_minimum_size.x = 0
 			n.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 			n.disabled = tab==t
+		var nav2=HBoxContainer.new()
+		header.add_child(nav2)
+		for t in ["Training","History","Saves"]:
+			var n=btn(nav2,t,func(): navigate(t))
+			n.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+			n.disabled=tab==t
 	var line = HSeparator.new()
 	root.add_child(line)
 	var scroll = ScrollContainer.new()
@@ -104,6 +108,7 @@ func panel(parent: Control) -> VBoxContainer:
 	return v
 
 func show_creation():
+	tab="Creation"
 	clear_screen("CREATE YOUR PLAYER","Your professional career starts here.")
 	var profile = VBoxContainer.new()
 	body.add_child(profile)
@@ -117,7 +122,7 @@ func show_creation():
 	txt(profile,"Age 17  •  Rookie professional",18,Color("a7c7b7"))
 	var row = VBoxContainer.new()
 	body.add_child(row)
-	txt(row,"Roll 2d8 + 4 per skill (6–20). Each attribute may be rolled once.",19)
+	txt(row,"Roll 2d40 + 20 per skill (22–100). One roll per attribute.",19)
 	roll_all = btn(row,"Roll remaining",func():
 		for i in range(11):
 			if rolled[i]<0: roll_skill(i)
@@ -148,7 +153,7 @@ func show_creation():
 
 func roll_skill(index: int):
 	if rolled[index]>=0: return
-	rolled[index] = rng.randi_range(1,8)+rng.randi_range(1,8)+4
+	rolled[index] = rng.randi_range(1,40)+rng.randi_range(1,40)+20
 	refresh_rolls()
 
 func refresh_rolls():
@@ -157,12 +162,12 @@ func refresh_rolls():
 	var count = 0
 	for i in range(11):
 		var value = int(rolled[i])
-		roll_buttons[i].text = "Roll" if value<0 else "%d / 20" % value
+		roll_buttons[i].text = "Roll" if value<0 else "%d / 100" % value
 		roll_buttons[i].disabled = value>=0
 		if value>=0:
 			total += value
 			count += 1
-	roll_total.text = "%d / 11 rolled   •   Total %d / 220" % [count,total]
+	roll_total.text = "%d / 11 rolled   •   Total %d / 1100" % [count,total]
 	roll_all.disabled = count==11
 	create_button.disabled = count!=11 or name_field.text.strip_edges().is_empty()
 
@@ -174,6 +179,8 @@ func navigate(t: String):
 		"Rankings": show_rankings()
 		"Profile": show_profile()
 		"History": show_history()
+		"Training": show_training()
+		"Saves": show_saves()
 
 func subtitle() -> String:
 	return "Season %d   •   Fortnight %d / 26   •   %s" % [CareerState.season(),CareerState.local_turn(),CareerState.player(0).name]
@@ -192,6 +199,12 @@ func show_dashboard():
 		var p = panel(stats)
 		txt(p,item[0],15,Color("a7c7b7"))
 		txt(p,item[1],29)
+	var training=panel(body)
+	txt(training,"WEEKLY TRAINING",17,Color("a7c7b7"))
+	for week in range(2):
+		var focus=int(CareerState.data.training_focus[week])
+		txt(training,"Week %d: %s" % [week+1,"No focus" if focus<0 else CareerState.SKILL_NAMES[focus]],19)
+	btn(training,"Set training focus",func(): navigate("Training"))
 	var p = panel(body)
 	txt(p,"UPCOMING MONTH",20,Color("a7c7b7"))
 	for offset in range(2):
@@ -206,7 +219,7 @@ func show_dashboard():
 		txt(card,e.info.name+"  •  "+CareerState.ROUND_NAMES[int(e.round)],26)
 		txt(card,"%s vs %s  |  Best of %d" % [CareerState.player(0).name,opponent.name,CareerState.best_of()],22)
 		if CareerState.can_play():
-			btn(card,"Play match",func():
+			btn(card,"Resume match" if not CareerState.data.get("match_snapshot",{}).is_empty() else "Play match",func():
 				CareerState.match_requested = true
 				get_tree().change_scene_to_file("res://Main.tscn")
 			)
@@ -277,7 +290,7 @@ func show_profile():
 		var n = txt(r,CareerState.SKILL_NAMES[i],20)
 		n.custom_minimum_size.x = 320
 		var bar = ProgressBar.new()
-		bar.max_value = 20
+		bar.max_value = 100
 		bar.value = p.skills[i]
 		bar.show_percentage = false
 		bar.custom_minimum_size.y = 22
@@ -293,3 +306,50 @@ func show_history():
 		var p = panel(body)
 		txt(p,"%s — %s" % [h.event,h.round],18,Color("a7c7b7"))
 		txt(p,"%s %d–%d %s  |  Highest break %d" % [CareerState.player(0).name,h.us,h.them,h.opponent,h["break"]],22)
+
+func show_saves():
+	tab="Saves"
+	clear_screen("SNOOKER CAREER","Choose a local career save.")
+	for i in range(1,4):
+		var p=panel(body)
+		var saved=CareerState.slot_data(i)
+		txt(p,"SAVE SLOT %d" % i,24,Color("a7c7b7"))
+		if saved.is_empty():
+			txt(p,"Empty slot",19)
+			btn(p,"New career",func():
+				CareerState.select_slot(i)
+				CareerState.menu_seen=true
+				rolled.resize(11)
+				rolled.fill(-1)
+				show_creation()
+			)
+		else:
+			txt(p,str(saved.players[0].name),26)
+			txt(p,"Season %d • Fortnight %d • %d wins" % [int((int(saved.turn)-1)/26)+1,(int(saved.turn)-1)%26+1,int(saved.wins)],18)
+			btn(p,"Continue career",func():
+				CareerState.select_slot(i)
+				CareerState.menu_seen=true
+				show_dashboard()
+			)
+
+func show_training():
+	clear_screen("WEEKLY TRAINING",subtitle())
+	txt(body,"Choose one skill for each week. Training resolves when the fortnight advances; improvement is not guaranteed.",20)
+	for week in range(2):
+		var p=panel(body)
+		txt(p,"WEEK %d" % (week+1),23,Color("a7c7b7"))
+		var select=OptionButton.new()
+		select.add_item("No training focus")
+		for i in range(11):
+			select.add_item("%s (%d/100)" % [CareerState.SKILL_NAMES[i],CareerState.player(0).skills[i]])
+		select.select(int(CareerState.data.training_focus[week])+1)
+		select.custom_minimum_size.y=54
+		p.add_child(select)
+		select.item_selected.connect(func(i): CareerState.set_training(week,i-1))
+	var history=panel(body)
+	txt(history,"RECENT TRAINING RESULTS",21,Color("a7c7b7"))
+	var log: Array=CareerState.data.training_log
+	if log.is_empty(): txt(history,"No training completed yet.",19)
+	for i in range(log.size()-1,maxi(-1,log.size()-15),-1):
+		var entry=log[i]
+		txt(history,"Fortnight %d, week %d — %s" % [entry.turn,entry.week,entry.text],18)
