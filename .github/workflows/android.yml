@@ -53,6 +53,10 @@ jobs:
           if grep -E 'Parse Error|Failed to load script|SCRIPT ERROR' /tmp/smoke.log; then exit 1; fi
       - name: Verify planar physics
         run: godot --headless --path . --script tests/physics_test.gd
+      - name: Verify career progression
+        run: |
+          export XDG_DATA_HOME="$(mktemp -d)"
+          godot --headless --path . --script tests/career_test.gd
       - name: Export Android
         run: |
           mkdir -p build
