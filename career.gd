@@ -5,6 +5,7 @@ var body: VBoxContainer
 var rolled: Array = []
 var roll_buttons: Array[Button] = []
 var name_field: LineEdit
+var age_field: LineEdit
 var create_button: Button
 var roll_all: Button
 var roll_total: Label
@@ -109,7 +110,7 @@ func panel(parent: Control) -> VBoxContainer:
 
 func show_creation():
 	tab="Creation"
-	clear_screen("CREATE YOUR PLAYER","Your professional career starts here.")
+	clear_screen("CREATE YOUR PLAYER","Begin as an amateur and earn your professional tour card.")
 	var profile = VBoxContainer.new()
 	body.add_child(profile)
 	txt(profile,"Player name",20)
@@ -119,7 +120,13 @@ func show_creation():
 	name_field.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	profile.add_child(name_field)
 	name_field.text_changed.connect(func(_s): refresh_rolls())
-	txt(profile,"Age 17  •  Rookie professional",18,Color("a7c7b7"))
+	txt(profile,"Starting age (16 or older)",20)
+	age_field=LineEdit.new()
+	age_field.text="17"
+	age_field.placeholder_text="Starting age"
+	profile.add_child(age_field)
+	age_field.text_changed.connect(func(_value): refresh_rolls())
+	txt(profile,"Amateur • Q School",18,Color("a7c7b7"))
 	var row = VBoxContainer.new()
 	body.add_child(row)
 	txt(row,"Roll 2d40 + 20 per skill (22–100). One roll per attribute.",19)
@@ -145,8 +152,8 @@ func show_creation():
 	roll_total = txt(footer,"",20)
 	roll_total.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	create_button = btn(footer,"Begin career",func():
-		if rolled.has(-1) or name_field.text.strip_edges().is_empty(): return
-		CareerState.create_player(name_field.text.strip_edges(),rolled)
+		if rolled.has(-1) or name_field.text.strip_edges().is_empty() or not valid_start_age(): return
+		CareerState.create_player(name_field.text.strip_edges(),rolled,true,int(age_field.text.strip_edges()))
 		show_dashboard()
 	)
 	refresh_rolls()
@@ -169,7 +176,7 @@ func refresh_rolls():
 			count += 1
 	roll_total.text = "%d / 11 rolled   •   Total %d / 1100" % [count,total]
 	roll_all.disabled = count==11
-	create_button.disabled = count!=11 or name_field.text.strip_edges().is_empty()
+	create_button.disabled = count!=11 or name_field.text.strip_edges().is_empty() or not valid_start_age()
 
 func navigate(t: String):
 	tab = t
@@ -195,7 +202,7 @@ func show_dashboard():
 	for item in CareerState.rankings():
 		if item.id==0: break
 		rank += 1
-	for item in [["WORLD RANK","Retired" if CareerState.is_retired(0) else "#"+str(rank)],["ROLLING POINTS",str(CareerState.total_points(0))],["MATCH RECORD","%d–%d" % [CareerState.data.wins,CareerState.data.losses]],["AGE",str(CareerState.age_of(0))],["PRIZE EARNINGS","£"+str(CareerState.data.get("earnings",0))]]:
+	for item in [["WORLD RANK","Retired" if CareerState.is_retired(0) else ("Amateur" if not CareerState.is_pro(0) else "#"+str(rank))],["ROLLING POINTS",str(CareerState.total_points(0))],["MATCH RECORD","%d–%d" % [CareerState.data.wins,CareerState.data.losses]],["AGE",str(CareerState.age_of(0))],["PRIZE EARNINGS","£"+str(CareerState.data.get("earnings",0))]]:
 		var p = panel(stats)
 		txt(p,item[0],15,Color("a7c7b7"))
 		txt(p,item[1],29)
@@ -205,7 +212,7 @@ func show_dashboard():
 	if CareerState.career_span(0)>64.0: txt(life,"64-YEAR LONGEVITY BENCHMARK SURPASSED",21,Color("a7e4ba"))
 	if not CareerState.active_event():
 		if CareerState.is_retired(0):
-			btn(life,"Return to competition",func(): CareerState.set_retired(0,false); show_dashboard())
+			btn(life,"Begin comeback (Q School)",func(): CareerState.set_retired(0,false); show_dashboard())
 		else:
 			btn(life,"Consider retirement",confirm_retirement)
 	var training=panel(body)
@@ -234,6 +241,17 @@ func show_dashboard():
 			)
 		else:
 			btn(card,"Advance to next fortnight",advance)
+	elif not CareerState.is_pro(0) and not CareerState.is_retired(0):
+		txt(card,"Q SCHOOL",26)
+		txt(card,"Two 16-player events per season. Win four best-of-seven matches in one event to earn your professional tour card.",18)
+		txt(card,"Attempts used: %d / 2" % CareerState.q_attempts_used(),20)
+		var q_result=str(CareerState.data.q_school.last_result)
+		if not q_result.is_empty(): txt(card,q_result,18)
+		if CareerState.can_enter_q_school():
+			btn(card,"Enter Q School",func(): CareerState.enter_q_school(); show_dashboard())
+		else:
+			txt(card,"Next opportunity: opening fortnight of next season.",18)
+		btn(card,"Advance fortnight",advance)
 	elif CareerState.can_enter():
 		var e = CareerState.event_at(int(CareerState.data.turn))
 		txt(card,e.name,26)
@@ -259,6 +277,11 @@ func advance():
 
 func show_schedule():
 	clear_screen("TOURNAMENT SCHEDULE",subtitle())
+	if not CareerState.is_pro(0) and not CareerState.is_retired(0):
+		var q=panel(body)
+		txt(q,"01 | Q School — two events",22)
+		txt(q,"Qualification for the professional tour",18)
+		if CareerState.can_enter_q_school(): btn(q,"Enter Q School",func(): CareerState.enter_q_school(); show_dashboard())
 	for item in CareerState.CALENDAR:
 		var p = panel(body)
 		var absolute = (CareerState.season()-1)*26+int(item.start)
@@ -279,7 +302,7 @@ func show_rankings():
 	for i in range(list.size()):
 		if list[i].id==0: player_rank = i
 	var our = panel(body)
-	txt(our,"RETIRED — not ranked" if player_rank<0 else "YOUR RANK: #%d   |   %d points" % [player_rank+1,list[player_rank].points],24,Color("a7e4ba"))
+	txt(our,("RETIRED — not ranked" if CareerState.is_retired(0) else "AMATEUR — qualify via Q School") if player_rank<0 else "YOUR RANK: #%d   |   %d points" % [player_rank+1,list[player_rank].points],24,Color("a7e4ba"))
 	for i in range(list.size()):
 		var item = list[i]
 		var row = HBoxContainer.new()
@@ -293,7 +316,7 @@ func show_rankings():
 func show_profile():
 	clear_screen("PLAYER PROFILE",subtitle())
 	var p = CareerState.player(0)
-	txt(body,"Age %d • %s" % [CareerState.age_of(0),"Retired" if CareerState.is_retired(0) else "Active"],22)
+	txt(body,"Age %d • %s" % [CareerState.age_of(0),"Retired" if CareerState.is_retired(0) else ("Professional" if CareerState.is_pro(0) else "Amateur")],22)
 	for i in range(11):
 		var r = HBoxContainer.new()
 		body.add_child(r)
@@ -327,7 +350,15 @@ func show_history():
 	txt(log,"TOUR GENERATIONS",22,Color("a7c7b7"))
 	var news:Array=CareerState.data.longevity_log
 	for i in range(news.size()-1,maxi(-1,news.size()-21),-1): txt(log,"Season %d: %s" % [int((int(news[i].turn)-1)/26)+1,news[i].text],18)
-	if CareerState.data.history.is_empty(): txt(body,"No matches played yet.",22)
+	var q_history:Array=CareerState.data.q_school.history
+	if not q_history.is_empty():
+		var q_panel=panel(body)
+		txt(q_panel,"Q SCHOOL HISTORY",22,Color("a7c7b7"))
+		for i in range(q_history.size()-1,-1,-1):
+			var h=q_history[i]
+			txt(q_panel,"Season %d • %s • %s" % [int((int(h.turn)-1)/26)+1,h.event,h.round],18)
+			txt(q_panel,"%d–%d vs %s" % [h.us,h.them,h.opponent],19)
+	if CareerState.data.history.is_empty(): txt(body,"No professional matches played yet.",22)
 	for i in range(CareerState.data.history.size()-1,-1,-1):
 		var h = CareerState.data.history[i]
 		var p = panel(body)
@@ -384,9 +415,14 @@ func show_training():
 func confirm_retirement():
 	var dialog=ConfirmationDialog.new()
 	dialog.title="Retire from the tour?"
-	dialog.dialog_text="You can return to competition later. Time and ageing continue while retired."
+	dialog.dialog_text="You can attempt a comeback through Q School later. Time and ageing continue while retired."
 	dialog.ok_button_text="Retire"
 	add_child(dialog)
 	dialog.confirmed.connect(func(): CareerState.set_retired(0,true); show_dashboard())
 	dialog.canceled.connect(dialog.queue_free)
 	dialog.popup_centered()
+
+func valid_start_age()->bool:
+	if not is_instance_valid(age_field): return false
+	var value=age_field.text.strip_edges()
+	return value.is_valid_int() and int(value)>=16

@@ -60,6 +60,7 @@ func run_checks():
 	check(s.total_points(0)==0,"Points expire after 52 fortnights")
 	verify_resumed_match(s)
 	verify_longevity(s)
+	verify_q_school(s)
 	if failures==0: print("Career checks passed")
 	quit(0 if failures==0 else 1)
 
@@ -171,7 +172,10 @@ func verify_longevity(s):
 	check(s.eligible_field(s.CALENDAR[0]).has(0),"Elderly player eligible for open tournament")
 	check(s.set_retired(0,true),"Voluntary retirement")
 	check(not s.can_enter() and not s.eligible_field(s.CALENDAR[0]).has(0),"Retired player excluded")
-	check(s.set_retired(0,false) and s.can_enter(),"Comeback restores eligibility")
+	check(s.set_retired(0,false) and s.can_enter_q_school() and not s.can_enter(),"Comeback requires Q School")
+	check(s.enter_q_school(),"Veteran enters Q School")
+	for i in range(4): s.complete_match(true,4,0,70)
+	check(s.is_pro(0) and s.can_enter(),"Veteran qualifies for professional tour")
 	check(int(s.player(0).comebacks)==1,"Comeback recorded")
 	s.player(0).ageing={"peak_shift":0,"resilience":1.0}
 	s.rng.seed=1234
@@ -186,3 +190,30 @@ func verify_longevity(s):
 	s.load_career()
 	check(s.career_span(0)==65.0 and int(s.player(0).comebacks)==1,"Longevity survives save reload")
 	check(s.age_of(n)<=21,"Prospect age survives reload")
+
+func verify_q_school(s):
+	s.select_slot(2)
+	s.create_player("Late bloomer",[90,90,90,90,90,90,90,90,90,90,90],true,65)
+	check(s.age_of(0)==65 and not s.is_pro(0),"Selectable starting age and amateur status")
+	check(not s.can_enter() and s.can_enter_q_school(),"New amateur must qualify")
+	check(s.rankings().size()==128,"Amateur excluded from world rankings")
+	check(s.enter_q_school() and s.best_of()==7,"First Q School event")
+	check(s.data.event.draw.size()==16 and s.can_play(),"Full 16-player draw")
+	s.complete_match(false,2,4,40)
+	check(not s.active_event() and s.q_attempts_used()==1 and s.can_enter_q_school(),"Second attempt available")
+	check(s.enter_q_school(),"Enter second Q School event")
+	s.complete_match(true,4,1,71)
+	s.save_career()
+	s.load_career()
+	check(s.active_event() and int(s.data.event.round)==4 and s.q_attempts_used()==2,"Q School bracket survives reload")
+	for i in range(3): s.complete_match(true,4,0,80)
+	check(s.is_pro(0) and s.can_enter() and not s.can_enter_q_school(),"Four victories qualify for tour")
+	check(s.total_points(0)==0 and int(s.data.earnings)==0 and int(s.data.wins)==0,"Qualification gives no professional stats, points or prize money")
+	check(s.data.q_school.history.size()==5,"Q School history recorded separately")
+	s.create_player("Retry next season",[60,60,60,60,60,60,60,60,60,60,60],true,16)
+	for i in range(2):
+		check(s.enter_q_school(),"Enter qualifying attempt")
+		s.complete_match(false,0,4,12)
+	check(not s.can_enter_q_school() and not s.is_pro(0),"Two failed attempts exhaust season")
+	s.data.turn=27
+	check(s.can_enter_q_school() and s.q_attempts_used()==0,"Next season opens new qualification attempts")

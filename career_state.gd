@@ -74,6 +74,7 @@ func load_career():
 	ensure_training()
 	if data.has("rng_state"): rng.state=int(str(data.rng_state))
 	ensure_longevity()
+	ensure_q_school()
 
 func save_career():
 	if not exists(): return
@@ -113,9 +114,9 @@ func train_fortnight():
 		data.training_log.append({"turn":int(data.turn),"week":week+1,"text":report})
 	while data.training_log.size()>104: data.training_log.pop_front()
 
-func create_player(player_name: String, ratings: Array):
+func create_player(player_name: String, ratings: Array, through_q_school:bool=false,start_age:int=17):
 	data = {"version":1,"skill_scale":100,"turn":1,"players":[],"ledger":[],"events_done":{},"event":{},"history":[],"wins":0,"losses":0,"earnings":0,"champions":[]}
-	data.players.append({"id":0,"name":player_name,"age":17,"skills":ratings.duplicate()})
+	data.players.append({"id":0,"name":player_name,"age":maxi(16,start_age),"skills":ratings.duplicate()})
 	for i in range(Roster.NAMES.size()):
 		var baseline=clampf(91.0-float(i)*0.25,59.0,94.0)
 		var skills: Array=[]
@@ -128,6 +129,8 @@ func create_player(player_name: String, ratings: Array):
 			data.ledger.append({"id":i+1,"points":int(historical/8),"turn":-rng.randi_range(0,51)})
 	ensure_training()
 	ensure_longevity()
+	ensure_q_school()
+	player(0)["tour_member"]=not through_q_school
 	save_career()
 
 func season() -> int:
@@ -165,7 +168,7 @@ func rankings(one_year: bool = false) -> Array:
 			var id = int(entry.id)
 			totals[id] = int(totals.get(id,0))+int(entry.points)
 	for i in range(data.players.size()):
-		if is_retired(i): continue
+		if is_retired(i) or not is_pro(i): continue
 		result.append({"id":i,"points":int(totals.get(i,0))})
 	result.sort_custom(func(a,b): return a.points>b.points if a.points!=b.points else a.id<b.id)
 	return result
@@ -184,13 +187,13 @@ func eligible_field(e: Dictionary) -> Array:
 	var rule = str(e.get("entry","open"))
 	var result: Array = []
 	if rule=="open":
-		if not is_retired(0): result.append(0)
+		if not is_retired(0) and is_pro(0): result.append(0)
 		for item in rankings():
 			if int(item.id)!=0 and result.size()<n: result.append(int(item.id))
 		return result
 	if rule=="champions":
 		for item in data.get("champions",[]):
-			if int(data.turn)-int(item.turn)<26 and not is_retired(int(item.id)) and not result.has(int(item.id)): result.append(int(item.id))
+			if int(data.turn)-int(item.turn)<26 and not is_retired(int(item.id)) and is_pro(int(item.id)) and not result.has(int(item.id)): result.append(int(item.id))
 		if result.size()>n: result.resize(n)
 	for item in rankings(rule=="season"):
 		var id = int(item.id)
@@ -210,7 +213,7 @@ func eligibility(e: Dictionary) -> String:
 		_: return "Top %d by world rank (simulated invitation)" % e.field
 
 func can_enter() -> bool:
-	if active_event() or is_retired(0): return false
+	if active_event() or is_retired(0) or not is_pro(0): return false
 	var e = event_at(int(data.turn))
 	return not e.is_empty() and int(data.turn)==int(e.absolute_start) and not data.events_done.has(event_key(e)) and eligible_field(e).has(0)
 
@@ -322,6 +325,9 @@ func award(id: int,round_index: int,event: Dictionary):
 func complete_match(won: bool, our_frames: int, their_frames: int, high_break: int):
 	if not active_event() or opponent_id()<0 or not can_play(): return
 	var e: Dictionary = data.event
+	if event_kind(e.info)=="Qualification":
+		complete_q_school(won,our_frames,their_frames,high_break)
+		return
 	var r = int(e.round)
 	var opp = opponent_id()
 	note_competition(0,int(data.turn))
@@ -448,6 +454,7 @@ func set_retired(id:int,retire:bool)->bool:
 	else:
 		p["retired_turn"]=0
 		p["comebacks"]=int(p.comebacks)+1
+		if id==0: p["tour_member"]=false
 		add_longevity_log("%s returned to competition at age %d." % [p.name,age_of(id)])
 	if id==0: save_career()
 	return true
@@ -481,7 +488,7 @@ func develop_player(id:int):
 			delta-=int(rate)+(1 if rng.randf()<fmod(rate,1.0) else 0)
 		p.skills[i]=clampi(level+delta,1,100)
 
-func add_prospect():
+func add_prospect(amateur:bool=false):
 	var first=["Jack","Oliver","Ethan","Ryan","Liam","Daniel","Alex","Thomas","Callum","Ben","Luke","Noah","Adam","George","Harry","Jamie","Isaac","Jacob","Leo","Max","Sam","Nathan","Dylan","Owen"]
 	var last=["Bennett","Clarke","Davies","Foster","Evans","Hughes","Morgan","Reed","Shaw","Turner","Wright","Wilson","Scott","Taylor","Baker","Cooper","Morris","Walker","Ward","Hill"]
 	var names:Dictionary={}
@@ -492,8 +499,9 @@ func add_prospect():
 	var skills:Array=[]
 	var talent=rng.randf_range(48.0,78.0)
 	for i in range(11): skills.append(clampi(roundi(rng.randfn(talent,9.0)),25,95))
-	data.players.append({"id":id,"name":n,"age":rng.randi_range(16,21),"skills":skills,"debut_turn":int(data.turn),"retired":false,"ageing":{"peak_shift":rng.randi_range(-5,10),"resilience":rng.randf_range(0.45,1.55)},"first_competition":0,"last_competition":0,"oldest_title_age":0,"retired_turn":0,"comebacks":0})
-	add_longevity_log("%s, age %d, joins the tour." % [n,age_of(id)])
+	data.players.append({"id":id,"name":n,"age":rng.randi_range(16,55) if amateur and rng.randf()<0.45 else rng.randi_range(16,21),"skills":skills,"debut_turn":int(data.turn),"retired":false,"ageing":{"peak_shift":rng.randi_range(-5,10),"resilience":rng.randf_range(0.45,1.55)},"first_competition":0,"last_competition":0,"oldest_title_age":0,"retired_turn":0,"comebacks":0})
+	player(id)["tour_member"]=not amateur
+	if not amateur: add_longevity_log("%s, age %d, joins the tour." % [n,age_of(id)])
 
 func annual_development():
 	ensure_longevity()
@@ -503,15 +511,84 @@ func annual_development():
 	for p in data.players:
 		var id=int(p.id)
 		develop_player(id)
-		if id!=0:
+		if id!=0 and is_pro(id):
 			var adjusted=float(age_of(id))-float(p.ageing.peak_shift)
 			if not is_retired(id):
 				var chance=clampf(maxf(0.0,adjusted-43.0)*0.009*float(p.ageing.resilience)+maxf(0.0,55.0-average(id))*0.006,0.0,0.65)
 				if rng.randf()<chance: set_retired(id,true)
 			elif int(data.turn)-int(p.retired_turn)>=26 and average(id)>38.0 and rng.randf()<0.035:
 				set_retired(id,false)
-		if not is_retired(id): active_count+=1
+		if not is_retired(id) and is_pro(id): active_count+=1
 	# Keep the tour populated without recycling identities or deleting records.
-	while active_count<129:
+	while active_count<(129 if is_pro(0) and not is_retired(0) else 128):
 		add_prospect()
 		active_count+=1
+
+# Two compact 16-player qualification events in the opening fortnight.
+# Q School is separate from the professional tour, rankings and prize money.
+func ensure_q_school():
+	if not data.has("q_school"): data["q_school"]={"season":season(),"attempts":0,"history":[],"last_result":""}
+	for p in data.players:
+		if not p.has("tour_member"): p["tour_member"]=true
+
+func is_pro(id:int)->bool:
+	return bool(player(id).get("tour_member",true))
+
+func q_attempts_used()->int:
+	var q:Dictionary=data.q_school
+	return int(q.attempts) if int(q.season)==season() else 0
+
+func can_enter_q_school()->bool:
+	return not active_event() and not is_retired(0) and not is_pro(0) and local_turn()==1 and q_attempts_used()<2
+
+func enter_q_school()->bool:
+	if not can_enter_q_school(): return false
+	var q:Dictionary=data.q_school
+	if int(q.season)!=season():
+		q.season=season()
+		q.attempts=0
+		q.last_result=""
+	q.attempts=int(q.attempts)+1
+	var amateurs:Array=[]
+	for p in data.players:
+		if int(p.id)>0 and not is_pro(int(p.id)) and not is_retired(int(p.id)): amateurs.append(int(p.id))
+	while amateurs.size()<15:
+		add_prospect(true)
+		amateurs.append(data.players.size()-1)
+	amateurs=shuffled(amateurs)
+	var entrants:Array=[0]
+	entrants.append_array(amateurs.slice(0,15))
+	var info={"name":"Q School — Event %d" % int(q.attempts),"start":1,"duration":1,"kind":"Qualification","field":16,"entry":"amateur","prize":0,"formats":[7,7,7,7,7,7,7],"major":false,"absolute_start":int(data.turn)}
+	data.event={"info":info,"draw":shuffled(entrants),"round":3,"results":[]}
+	q.last_result="In progress"
+	save_career()
+	return true
+
+func complete_q_school(won:bool,our_frames:int,their_frames:int,high_break:int):
+	var e:Dictionary=data.event
+	var q:Dictionary=data.q_school
+	var round_index=int(e.round)
+	var opp=opponent_id()
+	q.history.append({"event":e.info.name,"round":ROUND_NAMES[round_index],"opponent":player(opp).name,"us":our_frames,"them":their_frames,"turn":int(data.turn),"break":high_break,"won":won})
+	var next:Array=[]
+	var draw:Array=e.draw
+	for i in range(0,draw.size(),2):
+		var a=int(draw[i])
+		var b=int(draw[i+1])
+		var w=(0 if won else opp) if a==0 or b==0 else npc_winner(a,b)
+		next.append(w)
+		e.results.append({"round":round_index,"winner":w,"loser":b if w==a else a})
+	if won and round_index<6:
+		e.draw=next
+		e.round=round_index+1
+	else:
+		if won:
+			player(0)["tour_member"]=true
+			q.last_result="Professional tour card earned"
+			add_longevity_log("%s qualified through Q School at age %d." % [player(0).name,age_of(0)])
+		else:
+			q.last_result="Eliminated — "+ROUND_NAMES[round_index]
+		data.event={}
+	data["match_snapshot"]={}
+	match_requested=false
+	save_career()
