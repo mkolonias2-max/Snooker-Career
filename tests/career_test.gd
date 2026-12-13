@@ -58,5 +58,102 @@ func run_checks():
 	check(s.exists() and s.player(0).name=="Test Rookie","First slot preserved")
 	s.data.turn=53
 	check(s.total_points(0)==0,"Points expire after 52 fortnights")
+	verify_resumed_match(s)
 	if failures==0: print("Career checks passed")
 	quit(0 if failures==0 else 1)
+
+func verify_resumed_match(s):
+	s.select_slot(3)
+	s.create_player("Resume regression",[100,95,90,85,80,75,70,65,60,55,50])
+	check(s.enter_event(),"Open tournament for old checkpoint")
+	if not s.can_play():
+		check(false,"Playable match available")
+		return
+		var table=preload("res://table_sim.gd").new()
+	table.rack()
+	var saved_balls:Array=[]
+	for i in range(table.balls.size()):
+		var b=table.balls[i]
+		saved_balls.append({"value":b.value,"x":b.p.x,"y":b.p.y,"live":i<7})
+	s.data.match_snapshot={"balls":saved_balls,"scores":[68,33],"frames":[1,1],"active":1,"phase":2,"nominated":2,"current_break":0,"high_break":[68,33],"shot_count":55,"between_frames":false,"rng_state":str(table.rng.state),"messages":["Old checkpoint"]}
+	s.save_career()
+	var slot=int(s.slot)
+	s.select_slot(slot)
+	s.match_requested=true
+	var match_scene=load("res://Main.tscn").instantiate()
+	root.add_child(match_scene)
+	check(match_scene.career_skills[0][0]==20.0 and match_scene.career_skills[0][10]==10.0,"Career attributes converted to 20-point engine scale")
+	check(match_scene.frames==[1,1] and match_scene.scores==[68,33],"Old match preserves completed frames and score")
+	check(match_scene.arena.camera.projection==Camera3D.PROJECTION_PERSPECTIVE,"Broadcast camera defaults to perspective")
+	check(match_scene.arena.shadows.size()==22,"All balls have contact shadows")
+	match_scene.update_camera()
+	check(match_scene.arena.camera_mode==1,"Corner camera available")
+	match_scene.update_camera()
+	check(match_scene.arena.camera.projection==Camera3D.PROJECTION_ORTHOGONAL,"Overhead camera optional")
+	check(match_scene.snooker_label.text.contains("2 SNOOKERS"),"New scoreboard active in old saved match")
+	check(s.data.match_snapshot.get("engine_revision","")=="15","Resumed checkpoint uses new engine revision")
+	# The actual resumed match must play a non-potting snooker attempt.
+	match_scene.next_shot()
+	check(match_scene.chasing_snookers,"Trailing striker enters snooker mode")
+	for tick in range(12000):
+		if not match_scene.sim.moving: break
+		match_scene.sim.step()
+	check(match_scene.sim.sunk.is_empty(),"Resumed chaser preserves remaining balls")
+	match_scene.shot_in_progress=false
+	match_scene.resolve_shot()
+	# Four snookers required, now on yellow, no scoring visit in progress.
+	match_scene.phase=2
+	match_scene.active=1
+	match_scene.current_break=0
+	match_scene.scores=[73,33]
+	match_scene.next_shot()
+	check(match_scene.between_frames and match_scene.frames==[2,1],"Resumed match automatically concedes at four snookers")
+	check(not match_scene.shot_in_progress,"Conceded frame does not play another shot")
+	verify_referee(match_scene)
+	root.remove_child(match_scene)
+	match_scene.free()
+
+func verify_referee(m):
+	var Ref=preload("res://referee.gd")
+	check(Ref.is_miss(true,false,false,0,true),"Wrong first contact is miss")
+	check(not Ref.is_miss(true,true,false,0,true),"Snookers required exception")
+	check(not Ref.is_miss(true,false,true,0,true),"Snookers required after stroke exception")
+	check(Ref.is_miss(true,true,true,1,true),"Restored full-ball sequence overrides score exception")
+	check(not Ref.is_miss(false,false,false,0,true),"Legal first contact not miss")
+	m.match_over=false
+	m.between_frames=false
+	m.frames=[0,0]
+	m.target_frames=5
+	m.scores=[0,0]
+	m.active=0
+	m.phase=2
+	m.current_break=0
+	m.miss_sequence=2
+	m.miss_warning=true
+	m.sim.rack()
+	for i in range(1,m.sim.balls.size()): m.sim.balls[i].live=i==1 or i==6
+	m.sim.balls[0].p=Vector2(-0.5,0.0)
+	m.sim.balls[1].p=Vector2(0.5,0.0)
+	m.capture_stroke()
+	m.sim.first_hit=-1
+	m.sim.sunk.clear()
+	m.resolve_shot()
+	check(m.frames==[0,1] and m.between_frames,"Third warned miss forfeits frame")
+	check(m.scores==[0,4],"Foul points retained")
+	m.between_frames=false
+	m.frames=[0,0]
+	m.scores=[0,0]
+	m.active=0
+	m.phase=2
+	m.current_break=0
+	m.miss_sequence=0
+	m.miss_warning=false
+	m.free_nomination=6
+	m.sim.rack()
+	for i in range(7,m.sim.balls.size()): m.sim.balls[i].live=false
+	m.capture_stroke()
+	m.sim.first_hit=6
+	m.sim.balls[6].live=false
+	m.sim.sunk.assign([6])
+	m.resolve_shot()
+	check(m.scores==[2,0] and m.phase==2 and m.sim.balls[6].live,"Free ball scores ball-on value and is respotted; actual yellow remains on")
