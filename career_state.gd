@@ -137,7 +137,10 @@ func can_play() -> bool:
 
 func advance() -> bool:
 	if active_event() and can_play(): return false
-	if can_enter(): data.events_done[event_key(event_at(int(data.turn)))] = "Skipped"
+	if can_enter():
+		var e = event_at(int(data.turn))
+		data.events_done[event_key(e)] = "Skipped"
+		play_skipped_event(e)
 	data.turn = int(data.turn)+1
 	save_career()
 	return true
@@ -194,3 +197,26 @@ func complete_match(won: bool, our_frames: int, their_frames: int, high_break: i
 		data.event = {}
 	match_requested = false
 	save_career()
+
+func play_skipped_event(e: Dictionary):
+	var draw: Array = []
+	for id in range(1,128): draw.append(id)
+	for i in range(draw.size()-1,0,-1):
+		var j = rng.randi_range(0,i)
+		var temp = draw[i]
+		draw[i] = draw[j]
+		draw[j] = temp
+	# 127 other tour players: one first-round bye.
+	for r in range(7):
+		var next: Array = []
+		for i in range(0,draw.size(),2):
+			if i+1==draw.size():
+				next.append(draw[i])
+				continue
+			var a = int(draw[i])
+			var b = int(draw[i+1])
+			var w = npc_winner(a,b)
+			award(b if w==a else a,r,e)
+			next.append(w)
+		draw = next
+	award(int(draw[0]),7,e)
