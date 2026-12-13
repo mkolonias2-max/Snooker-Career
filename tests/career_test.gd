@@ -66,6 +66,7 @@ func run_checks():
 	verify_spectator(s)
 	verify_instant_result(s)
 	verify_creation_controls(s)
+	verify_fixed_dashboard(s)
 	if failures==0: print("Career checks passed")
 	quit(0 if failures==0 else 1)
 
@@ -404,5 +405,35 @@ func verify_creation_controls(s):
 		if kind=="memory": check(ui.mini_hint.text=="1   2   3   4","Memory pattern first appears after ready")
 	s.origin_draft={}
 	s.data=old_data
+	root.remove_child(ui)
+	ui.free()
+
+func verify_fixed_dashboard(s):
+	s.create_player("Dashboard Long Player Name",[50,50,50,50,50,50,50,50,50,50,50])
+	var ui=load("res://Career.tscn").instantiate()
+	root.add_child(ui)
+	ui.show_dashboard()
+	check(ui.body.get_parent()==ui.root,"Dashboard uses fixed layout without scroll container")
+	check(s.latest_training_report().is_empty(),"No training report before first fortnight")
+	s.set_training(0,0)
+	s.set_training(1,-1)
+	check(s.advance(),"Advance for dashboard training report")
+	var report=s.latest_training_report()
+	check(int(report.turn)==1 and report.weeks.size()==2,"Both weekly outcomes automatically recorded")
+	check(int(report.weeks[0].skill)==0 and str(report.weeks[1].text)=="No training selected","Report includes actual focused and skipped week")
+	s.save_career()
+	s.load_career()
+	check(s.latest_training_report().weeks.size()==2,"Training summary survives reload")
+	ui.show_dashboard()
+	check(ui.body.get_node_or_null("TrainingSummary")!=null,"Training summary visible on main page")
+	s.data.turn=23
+	var event=s.event_at(23)
+	s.data.turn=s.round_turn(event,6)
+	s.data.event={"info":event,"draw":[0,1],"round":6,"results":[]}
+	s.data.history.append({"event":"Masters","round":"Final","opponent":"Long opponent name","us":4,"them":3,"turn":16,"break":90})
+	ui.show_dashboard()
+	check(ui.body.get_parent()==ui.root,"Active match dashboard still has no scrolling")
+	check(ui.root.get_combined_minimum_size().y<=1236,"Full active match dashboard fits portrait height")
+	check(ui.root.get_combined_minimum_size().x<=676,"Full active match dashboard fits portrait width")
 	root.remove_child(ui)
 	ui.free()

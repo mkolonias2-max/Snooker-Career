@@ -113,10 +113,12 @@ func set_training(week: int,skill: int):
 
 func train_fortnight():
 	ensure_training()
-	if is_retired(0): return
+	data["last_training"]={"turn":int(data.turn),"weeks":[]}
 	for week in range(2):
 		var skill=int(data.training_focus[week])
-		if skill<0 or skill>=11: continue
+		if is_retired(0) or skill<0 or skill>=11:
+			data.last_training.weeks.append({"week":week+1,"text":"Retired — no training" if is_retired(0) else "No training selected","gain":0})
+			continue
 		var level=int(player(0).skills[skill])
 		var chance=training_chance(0,skill)
 		var gain=1 if level<100 and rng.randf()<chance else 0
@@ -124,6 +126,7 @@ func train_fortnight():
 		if gain>0 and level>=94: add_news("%s makes a breakthrough in %s." % [player(0).name,SKILL_NAMES[skill]])
 		var report="%s: %d → %d" % [SKILL_NAMES[skill],level,level+gain] if gain>0 else SKILL_NAMES[skill]+(": at maximum" if level>=100 else ": no improvement")
 		data.training_log.append({"turn":int(data.turn),"week":week+1,"text":report})
+		data.last_training.weeks.append({"week":week+1,"skill":skill,"before":level,"after":level+gain,"gain":gain,"text":report})
 	while data.training_log.size()>104: data.training_log.pop_front()
 
 func create_player(player_name: String, ratings: Array, through_q_school:bool=false,start_age:int=17,origin:Dictionary={}):
@@ -991,3 +994,19 @@ func training_chance(id:int,skill:int)->float:
 	if level>=100: return 0.0
 	var support=training_support(skill)*origin_training_factor() if id==0 else float(p.learning_speed)
 	return clampf(mastery_rate(level)*training_age_factor(id,skill)*support*float(p.aptitude[skill]),0.001,0.95)
+
+func latest_training_report()->Dictionary:
+	var previous=int(data.turn)-1
+	if previous<1: return {}
+	var latest:Dictionary=data.get("last_training",{})
+	if int(latest.get("turn",-1))==previous: return latest
+	# Recover the most recent completed fortnight from saves predating this dashboard.
+	var weeks:Array=[]
+	for week in range(1,3):
+		var row={"week":week,"text":"No training recorded","gain":0}
+		for entry in data.get("training_log",[]):
+			if int(entry.turn)==previous and int(entry.week)==week:
+				row["text"]=str(entry.text)
+				row["gain"]=1 if str(entry.text).contains(" → ") else 0
+		weeks.append(row)
+	return {"turn":previous,"weeks":weeks}

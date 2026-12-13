@@ -39,7 +39,7 @@ func _ready():
 	else:
 		show_saves()
 
-func clear_screen(title: String, subtitle: String):
+func clear_screen(title: String, subtitle: String, fixed_dashboard:bool=false):
 	mini_started=0
 	mini_ready_button=null
 	mini_mode=""
@@ -57,17 +57,21 @@ func clear_screen(title: String, subtitle: String):
 	for side in ["left","right","top","bottom"]:
 		margin.add_theme_constant_override("margin_"+side,22)
 	root = VBoxContainer.new()
-	root.add_theme_constant_override("separation",16)
+	root.add_theme_constant_override("separation",10 if fixed_dashboard else 16)
 	margin.add_child(root)
 	var header = VBoxContainer.new()
-	header.add_theme_constant_override("separation",12)
+	header.add_theme_constant_override("separation",8 if fixed_dashboard else 12)
 	root.add_child(header)
 	var heading = VBoxContainer.new()
 	heading.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	header.add_child(heading)
-	txt(heading,"SNOOKER  /  CAREER",20,Color("e5bd75"))
-	txt(heading,title,39,Color("f1f5ec"))
-	txt(heading,subtitle,22,Color("b8c9c4"))
+	if fixed_dashboard:
+		dash_text(heading,title,40,Color("f1f5ec"))
+		dash_text(heading,subtitle,25,Color("b8c9c4"))
+	else:
+		txt(heading,"SNOOKER  /  CAREER",20,Color("e5bd75"))
+		txt(heading,title,39,Color("f1f5ec"))
+		txt(heading,subtitle,22,Color("b8c9c4"))
 	if CareerState.exists() and tab!="Saves" and tab!="Creation" and tab!="Origins":
 		var nav=GridContainer.new()
 		nav.columns=4
@@ -79,7 +83,7 @@ func clear_screen(title: String, subtitle: String):
 		for i in range(pages.size()):
 			var page=pages[i]
 			var n=btn(nav,names[i],func(): navigate(page))
-			n.custom_minimum_size=Vector2(0,82)
+			n.custom_minimum_size=Vector2(0,76 if fixed_dashboard else 82)
 			n.add_theme_font_size_override("font_size",27)
 			n.size_flags_horizontal=Control.SIZE_EXPAND_FILL
 			n.disabled=tab==page
@@ -88,14 +92,18 @@ func clear_screen(title: String, subtitle: String):
 				n.add_theme_color_override("font_disabled_color",Color("ffffff"))
 	var line = HSeparator.new()
 	root.add_child(line)
-	var scroll = ScrollContainer.new()
-	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
-	root.add_child(scroll)
 	body = VBoxContainer.new()
 	body.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	body.add_theme_constant_override("separation",18)
-	scroll.add_child(body)
+	body.size_flags_vertical=Control.SIZE_EXPAND_FILL
+	body.add_theme_constant_override("separation",10 if fixed_dashboard else 18)
+	if fixed_dashboard:
+		root.add_child(body)
+	else:
+		var scroll = ScrollContainer.new()
+		scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+		scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+		root.add_child(scroll)
+		scroll.add_child(body)
 
 func txt(parent: Control, value: String, size: int = 20, color: Color = Color("e2e9e9")) -> Label:
 	var n = Label.new()
@@ -224,100 +232,142 @@ func navigate(t: String):
 func subtitle() -> String:
 	return "Season %d   •   Fortnight %d / 26   •   %s" % [CareerState.season(),CareerState.local_turn(),CareerState.player(0).name]
 
+# Home is a fixed, non-scrolling overview. Detailed actions live on their own tabs.
 func show_dashboard():
-	tab = "Dashboard"
-	clear_screen("CAREER DASHBOARD",subtitle())
-	var stats = GridContainer.new()
-	stats.columns = 2
-	stats.add_theme_constant_override("h_separation",12)
-	stats.add_theme_constant_override("v_separation",12)
-	body.add_child(stats)
-	var rank = 1
-	for item in CareerState.rankings():
-		if item.id==0: break
-		rank += 1
-	for item in [["WORLD RANK","Retired" if CareerState.is_retired(0) else ("Amateur" if not CareerState.is_pro(0) else "#"+str(rank))],["ROLLING POINTS",str(CareerState.total_points(0))],["MATCH RECORD","%d–%d" % [CareerState.data.wins,CareerState.data.losses]],["AGE",str(CareerState.age_of(0))],["PRIZE EARNINGS","£"+str(CareerState.data.get("earnings",0))],["BANK BALANCE","£"+str(CareerState.data.finance.cash)]]:
-		var p = panel(stats)
-		txt(p,item[0],15,Color("a7c7b7"))
-		txt(p,item[1],36,Color("f5e1b4"))
-	var management=panel(body)
-	var profile=CareerState.player(0)
-	txt(management,"Game plan: "+CareerState.PLANS[int(profile.plan)],18)
-	if CareerState.is_pro(0) and not CareerState.is_retired(0): txt(management,"Tour card through season %d" % int(profile.card_until),18)
-	btn(management,"Tactics, coaching and finances",func(): navigate("Management"))
-	var life=panel(body)
-	txt(life,"CAREER LONGEVITY",17,Color("a7c7b7"))
-	txt(life,"%.1f years between first and last competition • %d comeback(s)" % [CareerState.career_span(0),int(CareerState.player(0).comebacks)],19)
-	if CareerState.career_span(0)>64.0: txt(life,"64-YEAR LONGEVITY BENCHMARK SURPASSED",21,Color("a7e4ba"))
-	if not CareerState.active_event():
-		if CareerState.is_retired(0):
-			btn(life,"Begin comeback (Q School)",func(): CareerState.set_retired(0,false); show_dashboard())
-		else:
-			btn(life,"Consider retirement",confirm_retirement)
-	var training=panel(body)
-	txt(training,"WEEKLY TRAINING",17,Color("a7c7b7"))
-	for week in range(2):
-		var focus=int(CareerState.data.training_focus[week])
-		txt(training,"Week %d: %s" % [week+1,"No focus" if focus<0 else CareerState.SKILL_NAMES[focus]],19)
-	btn(training,"Set training focus",func(): navigate("Training"))
-	var p = panel(body)
-	txt(p,"UPCOMING MONTH",20,Color("a7c7b7"))
-	for offset in range(2):
-		var t = int(CareerState.data.turn)+offset
-		var e = CareerState.event_at(t)
-		var message = "No ranking event" if e.is_empty() else e.name+"  •  "+CareerState.event_kind(e)
-		txt(p,"Fortnight %d  |  %s" % [(t-1)%26+1,message],20)
-	var card = panel(body)
-	body.move_child(card,0)
-	txt(card,"NEXT ACTION",19,Color("e5bd75"))
+	tab="Dashboard"
+	var player=CareerState.player(0)
+	clear_screen("CAREER DASHBOARD","S%d  •  Fortnight %d/26  •  %s" % [CareerState.season(),CareerState.local_turn(),player.name],true)
+	var card=dash_panel(body)
+	dash_text(card,"NEXT ACTION",23,Color("e5bd75"))
 	if CareerState.active_event():
-		var e: Dictionary = CareerState.data.event
-		var opponent = CareerState.player(CareerState.opponent_id())
-		txt(card,e.info.name+"  •  "+CareerState.ROUND_NAMES[int(e.round)],26)
-		txt(card,"%s vs %s  |  Best of %d" % [CareerState.player(0).name,opponent.name,CareerState.best_of()],22)
+		var event:Dictionary=CareerState.data.event
+		var opponent=CareerState.player(CareerState.opponent_id())
+		dash_text(card,event.info.name+" • "+CareerState.ROUND_NAMES[int(event.round)],30)
+		dash_text(card,"%s  •  Best of %d" % [opponent.name,CareerState.best_of()],26,Color("b8c9c4"))
 		if CareerState.can_play():
-			btn(card,"Resume match" if not CareerState.data.get("match_snapshot",{}).is_empty() else "Play match",func():
-				CareerState.match_requested = true
+			dash_button(card,"Resume match" if not CareerState.data.get("match_snapshot",{}).is_empty() else "Play match",func():
+				CareerState.match_requested=true
 				get_tree().change_scene_to_file("res://Main.tscn")
 			)
-			if CareerState.data.get("match_snapshot",{}).is_empty(): btn(card,"Simulate match (fast)",func(): CareerState.fast_match(); show_dashboard())
+			var secondary=HBoxContainer.new()
+			card.add_child(secondary)
+			if CareerState.data.get("match_snapshot",{}).is_empty():
+				dash_button(secondary,"Simulate",func(): CareerState.fast_match(); show_dashboard())
+			dash_button(secondary,"Bracket",show_bracket)
 		else:
-			btn(card,"Advance to next fortnight",advance)
-		btn(card,"View tournament bracket",show_bracket)
+			var actions=HBoxContainer.new()
+			card.add_child(actions)
+			dash_button(actions,"Advance fortnight",advance)
+			dash_button(actions,"Bracket",show_bracket)
 	elif not CareerState.data.get("spectator_event",{}).is_empty():
-		txt(card,"TOURNAMENT CONTINUES",24)
-		txt(card,str(CareerState.data.spectator_event.info.name)+" • "+CareerState.ROUND_NAMES[int(CareerState.data.spectator_event.round)],20)
-		btn(card,"Watch matches / view bracket",show_bracket)
-		btn(card,"Simulate remaining tournament and advance",advance)
-	elif not CareerState.is_pro(0) and not CareerState.is_retired(0):
-		txt(card,"Q SCHOOL",26)
-		txt(card,"Two 16-player events per season. Win four best-of-seven matches in one event to earn your professional tour card.",18)
-		txt(card,"Attempts used: %d / 2" % CareerState.q_attempts_used(),20)
-		var q_result=str(CareerState.data.q_school.last_result)
-		if not q_result.is_empty(): txt(card,q_result,18)
-		if CareerState.can_enter_q_school():
-			btn(card,"Enter Q School",func(): CareerState.enter_q_school(); show_dashboard())
-		else:
-			txt(card,"Next opportunity: opening fortnight of next season.",18)
-		btn(card,"Advance fortnight",advance)
+		var bracket:Dictionary=CareerState.data.spectator_event
+		dash_text(card,"TOURNAMENT CONTINUES",29)
+		dash_text(card,str(bracket.info.name)+" • "+CareerState.ROUND_NAMES[int(bracket.round)],26)
+		dash_button(card,"Watch matches / bracket",show_bracket)
+		dash_button(card,"Finish tournament & advance",advance)
+	elif CareerState.is_retired(0):
+		dash_text(card,"Retired",30)
+		dash_text(card,"Continue ageing or attempt a comeback.",25,Color("b8c9c4"))
+		dash_button(card,"Begin comeback (Q School)",func(): CareerState.set_retired(0,false); show_dashboard())
+		dash_button(card,"Advance fortnight",advance)
+	elif not CareerState.is_pro(0):
+		dash_text(card,"Q SCHOOL",30)
+		dash_text(card,"Attempts %d/2 • Four wins to qualify" % CareerState.q_attempts_used(),26,Color("b8c9c4"))
+		if CareerState.can_enter_q_school(): dash_button(card,"Enter Q School",func(): CareerState.enter_q_school(); show_dashboard())
+		else: dash_text(card,"Next opportunity: start of next season.",25)
+		dash_button(card,"Advance fortnight",advance)
 	elif CareerState.can_enter():
-		var e = CareerState.event_at(int(CareerState.data.turn))
-		txt(card,e.name,26)
-		txt(card,"%d-player field  •  %s" % [e.field,CareerState.event_kind(e)],20)
-		txt(card,CareerState.eligibility(e),18)
-		var actions = VBoxContainer.new()
-		card.add_child(actions)
-		btn(actions,"Enter tournament",func(): CareerState.enter_event(); show_dashboard())
-		btn(actions,"Skip tournament",advance)
+		var event=CareerState.event_at(int(CareerState.data.turn))
+		dash_text(card,event.name,30)
+		dash_text(card,"%d players • %s" % [event.field,CareerState.event_kind(event)],26,Color("b8c9c4"))
+		dash_button(card,"Enter tournament",func(): CareerState.enter_event(); show_dashboard())
+		dash_button(card,"Skip tournament",advance)
 	else:
-		var e = CareerState.event_at(int(CareerState.data.turn))
-		txt(card,"No match scheduled" if e.is_empty() else e.name+" — "+str(CareerState.data.events_done.get(CareerState.event_key(e),"Not qualified" if int(CareerState.data.turn)==int(e.absolute_start) else "In progress")),24)
-		btn(card,"Advance fortnight",advance)
+		var event=CareerState.event_at(int(CareerState.data.turn))
+		dash_text(card,"No match scheduled" if event.is_empty() else str(event.name),30)
+		if not event.is_empty(): dash_text(card,str(CareerState.data.events_done.get(CareerState.event_key(event),"Not qualified" if int(CareerState.data.turn)==int(event.absolute_start) else "In progress")),26)
+		dash_button(card,"Advance fortnight",advance)
+
+	var stats=dash_panel(body)
+	var grid=GridContainer.new()
+	grid.columns=3
+	grid.add_theme_constant_override("h_separation",10)
+	grid.add_theme_constant_override("v_separation",6)
+	stats.add_child(grid)
+	var rank="Retired" if CareerState.is_retired(0) else ("Amateur" if not CareerState.is_pro(0) else "#"+str(CareerState.world_rank(0)))
+	for item in [["RANK",rank],["AGE",str(CareerState.age_of(0))],["W–L","%d–%d" % [CareerState.data.wins,CareerState.data.losses]],["RANKING £",compact_number(CareerState.total_points(0))],["PRIZE £",compact_number(int(CareerState.data.earnings))],["BANK £",compact_number(int(CareerState.data.finance.cash))]]:
+		var cell=VBoxContainer.new()
+		cell.add_theme_constant_override("separation",0)
+		cell.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+		grid.add_child(cell)
+		dash_text(cell,item[0],21,Color("b8c9c4"))
+		dash_text(cell,item[1],31,Color("f5e1b4"))
+
+	var training=dash_panel(body)
+	training.get_parent().name="TrainingSummary"
+	var report:Dictionary=CareerState.latest_training_report()
+	dash_text(training,"HOW TRAINING WENT",23,Color("e5bd75"))
+	if report.is_empty():
+		dash_text(training,"No completed training yet.",27,Color("b8c9c4"))
+	else:
+		var gains=0
+		for row in report.weeks:
+			gains+=int(row.gain)
+			var message=str(row.text)
+			if row.has("skill"):
+				var names=["Long Potting","Break Building","Cue Ball Control","Positional Recovery","Cue Action","Cue Ball Effects","Rest Play","Defense & Escape","Shot Selection","Tempo Control","Endgame"]
+				message=names[int(row.skill)]+": "+("%d → %d" % [row.before,row.after] if int(row.gain)>0 else ("100 • maximum" if int(row.before)>=100 else "%d • unchanged" % int(row.before)))
+			dash_text(training,"W%d  •  %s" % [row.week,message],25,Color("a7e4ba") if int(row.gain)>0 else Color("e2e9e9"))
+		dash_text(training,"Last fortnight • +%d attribute point%s" % [gains,"" if gains==1 else "s"],23,Color("b8c9c4"))
+
+	var month=dash_panel(body)
+	dash_text(month,"UPCOMING MONTH",23,Color("e5bd75"))
+	for offset in range(2):
+		var turn=int(CareerState.data.turn)+offset
+		var event=CareerState.event_at(turn)
+		var message="No event" if event.is_empty() else str(event.name)
+		if offset==0 and CareerState.can_enter_q_school(): message="Q School"
+		dash_text(month,"%02d  •  %s" % [(turn-1)%26+1,message],25,Color("e2e9e9"))
 	if not CareerState.data.history.is_empty():
-		var h = CareerState.data.history.back()
-		var latest = panel(body)
-		txt(latest,"LAST RESULT",16,Color("a7c7b7"))
-		txt(latest,"%s  %d–%d  %s  •  %s" % [CareerState.player(0).name,h.us,h.them,h.opponent,h.round],20)
+		var h=CareerState.data.history.back()
+		var latest=dash_panel(body)
+		dash_text(latest,"LAST RESULT",21,Color("e5bd75"))
+		dash_text(latest,"%d–%d vs %s" % [h.us,h.them,h.opponent],26,Color("a7e4ba") if int(h.us)>int(h.them) else Color("e2e9e9"))
+
+func compact_number(value:int)->String:
+	var absolute=absi(value)
+	var prefix="-" if value<0 else ""
+	if absolute>=1000000000: return prefix+"%.1fB" % (float(absolute)/1000000000.0)
+	if absolute>=1000000: return prefix+"%.1fM" % (float(absolute)/1000000.0)
+	if absolute>=100000: return prefix+"%.1fK" % (float(absolute)/1000.0)
+	return str(value)
+
+func dash_text(parent:Control,value:String,font_size:int,color:Color=Color("f1f5ec"))->Label:
+	var label_node=Label.new()
+	label_node.text=value
+	label_node.add_theme_font_size_override("font_size",font_size)
+	label_node.add_theme_color_override("font_color",color)
+	label_node.text_overrun_behavior=TextServer.OVERRUN_TRIM_ELLIPSIS
+	label_node.clip_text=true
+	label_node.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+	parent.add_child(label_node)
+	return label_node
+
+func dash_panel(parent:Control)->VBoxContainer:
+	var p=PanelContainer.new()
+	p.add_theme_stylebox_override("panel",skin(Color("172d2c"),Color("34504b"),16,12))
+	p.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+	parent.add_child(p)
+	var v=VBoxContainer.new()
+	v.add_theme_constant_override("separation",4)
+	p.add_child(v)
+	return v
+
+func dash_button(parent:Control,title:String,action:Callable)->Button:
+	var b=btn(parent,title,action)
+	b.custom_minimum_size=Vector2(0,70)
+	b.add_theme_font_size_override("font_size",27)
+	return b
 
 func advance():
 	CareerState.advance()
@@ -360,6 +410,7 @@ func show_rankings():
 		txt(card,"Age %d   •   £%d ranking earnings" % [CareerState.age_of(int(item.id)),item.points],21,Color("b8c9c4"))
 
 func show_profile():
+	tab="Profile"
 	clear_screen("PLAYER PROFILE",subtitle())
 	var p = CareerState.player(0)
 	txt(body,"Age %d • %s" % [CareerState.age_of(0),"Retired" if CareerState.is_retired(0) else ("Professional" if CareerState.is_pro(0) else "Amateur")],22)
@@ -367,6 +418,14 @@ func show_profile():
 		var trait_panel=panel(body)
 		txt(trait_panel,"ORIGINS TRAITS",21,Color("a7c7b7"))
 		for k in Origins.TRAITS: txt(trait_panel,"%s: %d / 100" % [k.capitalize(),int(CareerState.data.origins.traits[k])],18)
+	var life=panel(body)
+	txt(life,"CAREER LONGEVITY",24,Color("e5bd75"))
+	txt(life,"%.1f years between first and last competition • %d comeback(s)" % [CareerState.career_span(0),int(p.comebacks)],20)
+	if CareerState.is_pro(0) and not CareerState.is_retired(0): txt(life,"Tour card through season %d" % int(p.card_until),20)
+	if CareerState.career_span(0)>64.0: txt(life,"64-YEAR LONGEVITY BENCHMARK SURPASSED",21,Color("a7e4ba"))
+	if not CareerState.active_event():
+		if CareerState.is_retired(0): btn(life,"Begin comeback (Q School)",func(): CareerState.set_retired(0,false); show_dashboard())
+		else: btn(life,"Consider retirement",confirm_retirement)
 	var attributes=panel(body)
 	txt(attributes,"ATTRIBUTES",26,Color("e5bd75"))
 	txt(attributes,"Every skill can reach 100. Higher ratings develop more slowly.",21,Color("b8c9c4"))
