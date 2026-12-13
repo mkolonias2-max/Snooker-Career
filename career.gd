@@ -280,4 +280,4 @@ func show_history():
 		var h = CareerState.data.history[i]
 		var p = panel(body)
 		txt(p,"%s — %s" % [h.event,h.round],18,Color("a7c7b7"))
-		txt(p,"%s %d–%d %s  |  Highest break %d" % [CareerState.player(0).name,h.us,h.them,h.opponent,h.break],22)
+		txt(p,"%s %d–%d %s  |  Highest break %d" % [CareerState.player(0).name,h.us,h.them,h.opponent,h["break"]],22)
