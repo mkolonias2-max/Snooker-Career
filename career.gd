@@ -2,6 +2,7 @@ extends Control
 
 var root: VBoxContainer
 var body: VBoxContainer
+var dashboard_canvas:Control
 var rolled: Array = []
 const MAX_REROLLS=3
 var rerolls_left:int=MAX_REROLLS
@@ -32,6 +33,7 @@ func _ready():
 	get_window().content_scale_size = Vector2i(720,1280)
 	rng.randomize()
 	theme = career_theme()
+	resized.connect(resize_dashboard)
 	if CareerState.menu_seen and CareerState.exists():
 		show_dashboard()
 	elif CareerState.menu_seen and not CareerState.origin_draft.is_empty():
@@ -39,7 +41,8 @@ func _ready():
 	else:
 		show_saves()
 
-func clear_screen(title: String, subtitle: String, fixed_dashboard:bool=false):
+func clear_screen(title: String, subtitle: String):
+	dashboard_canvas=null
 	mini_started=0
 	mini_ready_button=null
 	mini_mode=""
@@ -57,22 +60,17 @@ func clear_screen(title: String, subtitle: String, fixed_dashboard:bool=false):
 	for side in ["left","right","top","bottom"]:
 		margin.add_theme_constant_override("margin_"+side,22)
 	root = VBoxContainer.new()
-	root.add_theme_constant_override("separation",6 if fixed_dashboard else 16)
+	root.add_theme_constant_override("separation",16)
 	margin.add_child(root)
 	var header = VBoxContainer.new()
-	header.add_theme_constant_override("separation",8 if fixed_dashboard else 12)
+	header.add_theme_constant_override("separation",12)
 	root.add_child(header)
 	var heading = VBoxContainer.new()
 	heading.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	header.add_child(heading)
-	if fixed_dashboard:
-		heading.add_theme_constant_override("separation",2)
-		dash_text(heading,title,36,Color("f1f5ec"))
-		dash_text(heading,subtitle,25,Color("b8c9c4"))
-	else:
-		txt(heading,"SNOOKER  /  CAREER",20,Color("e5bd75"))
-		txt(heading,title,39,Color("f1f5ec"))
-		txt(heading,subtitle,22,Color("b8c9c4"))
+	txt(heading,"SNOOKER  /  CAREER",20,Color("e5bd75"))
+	txt(heading,title,39,Color("f1f5ec"))
+	txt(heading,subtitle,22,Color("b8c9c4"))
 	if CareerState.exists() and tab!="Saves" and tab!="Creation" and tab!="Origins":
 		var nav=GridContainer.new()
 		nav.columns=4
@@ -84,7 +82,7 @@ func clear_screen(title: String, subtitle: String, fixed_dashboard:bool=false):
 		for i in range(pages.size()):
 			var page=pages[i]
 			var n=btn(nav,names[i],func(): navigate(page))
-			n.custom_minimum_size=Vector2(0,76 if fixed_dashboard else 82)
+			n.custom_minimum_size=Vector2(0,82)
 			# Navigation is single-line: wrapping at an unresolved width inflates the minimum height.
 			n.autowrap_mode=TextServer.AUTOWRAP_OFF
 			n.clip_text=true
@@ -100,15 +98,12 @@ func clear_screen(title: String, subtitle: String, fixed_dashboard:bool=false):
 	body = VBoxContainer.new()
 	body.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	body.size_flags_vertical=Control.SIZE_EXPAND_FILL
-	body.add_theme_constant_override("separation",8 if fixed_dashboard else 18)
-	if fixed_dashboard:
-		root.add_child(body)
-	else:
-		var scroll = ScrollContainer.new()
-		scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
-		scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
-		root.add_child(scroll)
-		scroll.add_child(body)
+	body.add_theme_constant_override("separation",18)
+	var scroll = ScrollContainer.new()
+	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	root.add_child(scroll)
+	scroll.add_child(body)
 
 func txt(parent: Control, value: String, size: int = 20, color: Color = Color("e2e9e9")) -> Label:
 	var n = Label.new()
@@ -238,115 +233,175 @@ func subtitle() -> String:
 	return "Season %d   •   Fortnight %d / 26   •   %s" % [CareerState.season(),CareerState.local_turn(),CareerState.player(0).name]
 
 # Home is a fixed, non-scrolling overview. Detailed actions live on their own tabs.
+# The home screen uses a fixed logical canvas, scaled uniformly to the available
+# portrait area. Its native labels and buttons are not children of auto-sizing
+# containers, so font metrics cannot force sections below the viewport.
 func show_dashboard():
 	tab="Dashboard"
+	mini_mode=""
+	mini_started=0
+	for child in get_children():
+		remove_child(child)
+		child.queue_free()
+	var background=ColorRect.new()
+	background.color=Color("0d191b")
+	add_child(background)
+	background.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	background.mouse_filter=Control.MOUSE_FILTER_IGNORE
+	var canvas=Control.new()
+	canvas.name="DashboardCanvas"
+	add_child(canvas)
+	canvas.size=Vector2(720,1280)
+	canvas.mouse_filter=Control.MOUSE_FILTER_IGNORE
+	dashboard_canvas=canvas
+	# All dimensions are in the same 720 x 1280 design space.
 	var player=CareerState.player(0)
-	clear_screen("CAREER DASHBOARD","S%d  •  Fortnight %d/26  •  %s" % [CareerState.season(),CareerState.local_turn(),player.name],true)
-	var card=dash_panel(body)
-	dash_text(card,"NEXT ACTION",23,Color("e5bd75"))
+	fixed_label(canvas,"CAREER DASHBOARD",Rect2(22,16,676,58),36,Color("f1f5ec"))
+	fixed_label(canvas,"S%d • Fortnight %d/26 • %s" % [CareerState.season(),CareerState.local_turn(),player.name],Rect2(22,76,676,40),25,Color("b8c9c4"))
+	var pages=["Dashboard","Schedule","Rankings","Profile","Training","History","Management","Saves"]
+	var names=["Home","Tour","Ranks","Player","Train","History","Office","Saves"]
+	for i in range(8):
+		var page=pages[i]
+		var b=fixed_button(canvas,names[i],Rect2(22+(i%4)*171,126+int(i/4)*80,163,72),func(): navigate(page),26)
+		if i==0:
+			b.disabled=true
+			b.add_theme_stylebox_override("disabled",skin(Color("245a47"),Color("7ed1a0"),12,4))
+			b.add_theme_color_override("font_disabled_color",Color("ffffff"))
+
+	var card=fixed_card(canvas,"NextAction",Rect2(22,292,676,240))
+	fixed_label(card,"NEXT ACTION",Rect2(16,6,644,35),23,Color("e5bd75"))
+	var heading=""
+	var detail=""
+	var actions:Array=[]
 	if CareerState.active_event():
 		var event:Dictionary=CareerState.data.event
-		var opponent=CareerState.player(CareerState.opponent_id())
-		dash_text(card,event.info.name+" • "+CareerState.ROUND_NAMES[int(event.round)],30)
-		dash_text(card,"%s  •  Best of %d" % [opponent.name,CareerState.best_of()],26,Color("b8c9c4"))
+		heading=str(event.info.name)+" • "+CareerState.ROUND_NAMES[int(event.round)]
+		var opp=CareerState.opponent_id()
+		detail=("%s • Best of %d" % [CareerState.player(opp).name,CareerState.best_of()]) if opp>=0 else "Next round"
 		if CareerState.can_play():
-			var actions=HBoxContainer.new()
-			actions.add_theme_constant_override("separation",6)
-			card.add_child(actions)
-			dash_button(actions,"Resume" if not CareerState.data.get("match_snapshot",{}).is_empty() else "Play match",func():
+			var resumed=not CareerState.data.get("match_snapshot",{}).is_empty()
+			actions.append(["Resume" if resumed else "Play match",func():
 				CareerState.match_requested=true
 				get_tree().change_scene_to_file("res://Main.tscn")
-			)
-			if CareerState.data.get("match_snapshot",{}).is_empty():
-				dash_button(actions,"Simulate",func(): CareerState.fast_match(); show_dashboard())
-			dash_button(actions,"Bracket",show_bracket)
-		else:
-			var actions=HBoxContainer.new()
-			card.add_child(actions)
-			dash_button(actions,"Advance",advance)
-			dash_button(actions,"Bracket",show_bracket)
+			])
+			if not resumed: actions.append(["Simulate",func(): CareerState.fast_match(); show_dashboard()])
+			actions.append(["Bracket",show_bracket])
+		else: actions=[["Advance",advance],["Bracket",show_bracket]]
 	elif not CareerState.data.get("spectator_event",{}).is_empty():
 		var bracket:Dictionary=CareerState.data.spectator_event
-		dash_text(card,"TOURNAMENT CONTINUES",29)
-		dash_text(card,str(bracket.info.name)+" • "+CareerState.ROUND_NAMES[int(bracket.round)],26)
-		var actions=HBoxContainer.new()
-		card.add_child(actions)
-		dash_button(actions,"Watch / bracket",show_bracket)
-		dash_button(actions,"Finish & advance",advance)
+		heading="TOURNAMENT CONTINUES"
+		detail=str(bracket.info.name)+" • "+CareerState.ROUND_NAMES[int(bracket.round)]
+		actions=[["Watch / bracket",show_bracket],["Finish & advance",advance]]
 	elif CareerState.is_retired(0):
-		dash_text(card,"Retired",30)
-		dash_text(card,"Continue ageing or attempt a comeback.",25,Color("b8c9c4"))
-		var actions=HBoxContainer.new()
-		card.add_child(actions)
-		dash_button(actions,"Begin comeback",func(): CareerState.set_retired(0,false); show_dashboard())
-		dash_button(actions,"Advance",advance)
+		heading="Retired"
+		detail="Continue ageing or attempt a comeback."
+		actions=[["Begin comeback",func(): CareerState.set_retired(0,false); show_dashboard()],["Advance",advance]]
 	elif not CareerState.is_pro(0):
-		dash_text(card,"Q SCHOOL",30)
-		dash_text(card,"Attempts %d/2 • Four wins to qualify" % CareerState.q_attempts_used(),26,Color("b8c9c4"))
-		if CareerState.can_enter_q_school():
-			var actions=HBoxContainer.new()
-			card.add_child(actions)
-			dash_button(actions,"Enter Q School",func(): CareerState.enter_q_school(); show_dashboard())
-			dash_button(actions,"Advance",advance)
-		else:
-			dash_text(card,"Next opportunity: start of next season.",25)
-			dash_button(card,"Advance fortnight",advance)
+		heading="Q SCHOOL"
+		detail="Attempts %d/2 • Four wins to qualify" % CareerState.q_attempts_used()
+		if CareerState.can_enter_q_school(): actions.append(["Enter Q School",func(): CareerState.enter_q_school(); show_dashboard()])
+		else: detail="Next opportunity: start of next season."
+		actions.append(["Advance",advance])
 	elif CareerState.can_enter():
 		var event=CareerState.event_at(int(CareerState.data.turn))
-		dash_text(card,event.name,30)
-		dash_text(card,"%d players • %s" % [event.field,CareerState.event_kind(event)],26,Color("b8c9c4"))
-		var actions=HBoxContainer.new()
-		card.add_child(actions)
-		dash_button(actions,"Enter event",func(): CareerState.enter_event(); show_dashboard())
-		dash_button(actions,"Skip event",advance)
+		heading=str(event.name)
+		detail="%d players • %s" % [event.field,CareerState.event_kind(event)]
+		actions=[["Enter event",func(): CareerState.enter_event(); show_dashboard()],["Skip event",advance]]
 	else:
 		var event=CareerState.event_at(int(CareerState.data.turn))
-		dash_text(card,"No match scheduled" if event.is_empty() else str(event.name),30)
-		if not event.is_empty(): dash_text(card,str(CareerState.data.events_done.get(CareerState.event_key(event),"Not qualified" if int(CareerState.data.turn)==int(event.absolute_start) else "In progress")),26)
-		dash_button(card,"Advance fortnight",advance)
+		heading="No match scheduled" if event.is_empty() else str(event.name)
+		if not event.is_empty(): detail=str(CareerState.data.events_done.get(CareerState.event_key(event),"Not qualified" if int(CareerState.data.turn)==int(event.absolute_start) else "In progress"))
+		actions=[["Advance fortnight",advance]]
+	fixed_label(card,heading,Rect2(16,45,644,48),30,Color("f1f5ec"))
+	fixed_label(card,detail,Rect2(16,96,644,40),26,Color("b8c9c4"))
+	var bw=(644.0-8.0*float(actions.size()-1))/float(maxi(1,actions.size()))
+	for i in range(actions.size()):
+		fixed_button(card,str(actions[i][0]),Rect2(16+i*(bw+8),152,bw,72),actions[i][1],26)
 
-	var stats=dash_panel(body)
-	var grid=GridContainer.new()
-	grid.columns=3
-	grid.add_theme_constant_override("h_separation",10)
-	grid.add_theme_constant_override("v_separation",6)
-	stats.add_child(grid)
+	var stats=fixed_card(canvas,"CareerStats",Rect2(22,544,676,214))
 	var rank="Retired" if CareerState.is_retired(0) else ("Amateur" if not CareerState.is_pro(0) else "#"+str(CareerState.world_rank(0)))
-	for item in [["RANK",rank],["AGE",str(CareerState.age_of(0))],["W–L","%d–%d" % [CareerState.data.wins,CareerState.data.losses]],["RANKING £",compact_number(CareerState.total_points(0))],["PRIZE £",compact_number(int(CareerState.data.earnings))],["BANK £",compact_number(int(CareerState.data.finance.cash))]]:
-		var cell=VBoxContainer.new()
-		cell.add_theme_constant_override("separation",0)
-		cell.size_flags_horizontal=Control.SIZE_EXPAND_FILL
-		grid.add_child(cell)
-		dash_text(cell,item[0],21,Color("b8c9c4"))
-		dash_text(cell,item[1],31,Color("f5e1b4"))
+	var values=[["RANK",rank],["AGE",str(CareerState.age_of(0))],["W–L","%d–%d" % [CareerState.data.wins,CareerState.data.losses]],["RANKING £",compact_number(CareerState.total_points(0))],["PRIZE £",compact_number(int(CareerState.data.earnings))],["BANK £",compact_number(int(CareerState.data.finance.cash))]]
+	for i in range(values.size()):
+		var x=16+(i%3)*218
+		var y=8+int(i/3)*102
+		fixed_label(stats,str(values[i][0]),Rect2(x,y,210,35),21,Color("b8c9c4"))
+		fixed_label(stats,str(values[i][1]),Rect2(x,y+36,210,52),31,Color("f5e1b4"))
 
-	var training=dash_panel(body)
-	training.get_parent().name="TrainingSummary"
+	var training=fixed_card(canvas,"TrainingSummary",Rect2(22,770,676,202))
 	var report:Dictionary=CareerState.latest_training_report()
 	var gains=0
 	for row in report.get("weeks",[]): gains+=int(row.gain)
-	dash_text(training,"HOW TRAINING WENT" if report.is_empty() else "HOW TRAINING WENT  •  +%d" % gains,23,Color("e5bd75"))
+	fixed_label(training,"HOW TRAINING WENT" if report.is_empty() else "HOW TRAINING WENT  •  +%d" % gains,Rect2(16,7,644,44),24,Color("e5bd75"))
 	if report.is_empty():
-		dash_text(training,"No completed training yet.",27,Color("b8c9c4"))
+		fixed_label(training,"No completed training yet.",Rect2(16,64,644,55),27,Color("b8c9c4"))
 	else:
+		var i=0
 		for row in report.weeks:
 			var message=str(row.text)
 			if row.has("skill"):
-				var names=["Long Potting","Break Building","Cue Ball Control","Positional Recovery","Cue Action","Cue Ball Effects","Rest Play","Defense & Escape","Shot Selection","Tempo Control","Endgame"]
-				message=names[int(row.skill)]+": "+("%d → %d" % [row.before,row.after] if int(row.gain)>0 else ("100 • maximum" if int(row.before)>=100 else "%d • unchanged" % int(row.before)))
-			dash_text(training,"W%d  •  %s" % [row.week,message],25,Color("a7e4ba") if int(row.gain)>0 else Color("e2e9e9"))
+				var names_short=["Long Potting","Break Building","Cue Ball Control","Positional Recovery","Cue Action","Cue Ball Effects","Rest Play","Defense & Escape","Shot Selection","Tempo Control","Endgame"]
+				message=names_short[int(row.skill)]+": "+("%d → %d" % [row.before,row.after] if int(row.gain)>0 else ("100 • maximum" if int(row.before)>=100 else "%d • unchanged" % int(row.before)))
+			fixed_label(training,"W%d • %s" % [row.week,message],Rect2(16,56+i*65,644,58),25,Color("a7e4ba") if int(row.gain)>0 else Color("e2e9e9"))
+			i+=1
 
-	var month=dash_panel(body)
-	dash_text(month,"UPCOMING MONTH",23,Color("e5bd75"))
+	var month=fixed_card(canvas,"UpcomingMonth",Rect2(22,984,676,264))
+	fixed_label(month,"UPCOMING MONTH",Rect2(16,8,644,42),24,Color("e5bd75"))
 	for offset in range(2):
 		var turn=int(CareerState.data.turn)+offset
 		var event=CareerState.event_at(turn)
 		var message="No event" if event.is_empty() else str(event.name)
 		if offset==0 and CareerState.can_enter_q_school(): message="Q School"
-		dash_text(month,"%02d  •  %s" % [(turn-1)%26+1,message],25,Color("e2e9e9"))
+		fixed_label(month,"%02d • %s" % [(turn-1)%26+1,message],Rect2(16,54+offset*55,644,52),25,Color("e2e9e9"))
 	if not CareerState.data.history.is_empty():
 		var h=CareerState.data.history.back()
-		dash_text(month,"Last: %d–%d vs %s" % [h.us,h.them,h.opponent],24,Color("a7e4ba") if int(h.us)>int(h.them) else Color("e2e9e9"))
+		fixed_label(month,"Last: %d–%d vs %s" % [h.us,h.them,h.opponent],Rect2(16,178,644,56),25,Color("a7e4ba") if int(h.us)>int(h.them) else Color("e2e9e9"))
+	resize_dashboard()
+
+func resize_dashboard():
+	if not is_instance_valid(dashboard_canvas): return
+	var factor=minf(size.x/720.0,size.y/1280.0)
+	if factor<=0.0: return
+	dashboard_canvas.scale=Vector2.ONE*factor
+	dashboard_canvas.position=(size-Vector2(720,1280)*factor)*0.5
+
+func fixed_card(parent:Control,node_name:String,rect:Rect2)->Panel:
+	var p=Panel.new()
+	p.name=node_name
+	p.add_theme_stylebox_override("panel",skin(Color("172d2c"),Color("34504b"),16,0))
+	p.mouse_filter=Control.MOUSE_FILTER_IGNORE
+	parent.add_child(p)
+	p.position=rect.position
+	p.size=rect.size
+	return p
+
+func fixed_label(parent:Control,value:String,rect:Rect2,font_size:int,color:Color)->Label:
+	var n=Label.new()
+	n.text=value
+	n.add_theme_font_size_override("font_size",font_size)
+	n.add_theme_color_override("font_color",color)
+	n.text_overrun_behavior=TextServer.OVERRUN_TRIM_ELLIPSIS
+	n.clip_text=true
+	n.vertical_alignment=VERTICAL_ALIGNMENT_CENTER
+	n.mouse_filter=Control.MOUSE_FILTER_IGNORE
+	parent.add_child(n)
+	n.position=rect.position
+	n.size=rect.size
+	return n
+
+func fixed_button(parent:Control,value:String,rect:Rect2,action:Callable,font_size:int)->Button:
+	var n=Button.new()
+	n.text=value
+	n.add_theme_font_size_override("font_size",font_size)
+	n.clip_text=true
+	n.text_overrun_behavior=TextServer.OVERRUN_TRIM_ELLIPSIS
+	for state in ["normal","hover","pressed","disabled"]:
+		var fill=Color("1d493a") if state=="normal" else (Color("243733") if state=="disabled" else Color("306b52"))
+		n.add_theme_stylebox_override(state,skin(fill,Color("477366"),12,4))
+	n.pressed.connect(action)
+	parent.add_child(n)
+	n.position=rect.position
+	n.size=rect.size
+	return n
 
 func compact_number(value:int)->String:
 	var absolute=absi(value)
@@ -355,36 +410,6 @@ func compact_number(value:int)->String:
 	if absolute>=1000000: return prefix+"%.1fM" % (float(absolute)/1000000.0)
 	if absolute>=100000: return prefix+"%.1fK" % (float(absolute)/1000.0)
 	return str(value)
-
-func dash_text(parent:Control,value:String,font_size:int,color:Color=Color("f1f5ec"))->Label:
-	var label_node=Label.new()
-	label_node.text=value
-	label_node.add_theme_font_size_override("font_size",font_size)
-	label_node.add_theme_color_override("font_color",color)
-	label_node.text_overrun_behavior=TextServer.OVERRUN_TRIM_ELLIPSIS
-	label_node.clip_text=true
-	label_node.size_flags_horizontal=Control.SIZE_EXPAND_FILL
-	parent.add_child(label_node)
-	return label_node
-
-func dash_panel(parent:Control)->VBoxContainer:
-	var p=PanelContainer.new()
-	p.add_theme_stylebox_override("panel",skin(Color("172d2c"),Color("34504b"),16,8))
-	p.size_flags_horizontal=Control.SIZE_EXPAND_FILL
-	parent.add_child(p)
-	var v=VBoxContainer.new()
-	v.add_theme_constant_override("separation",4)
-	p.add_child(v)
-	return v
-
-func dash_button(parent:Control,title:String,action:Callable)->Button:
-	var b=btn(parent,title,action)
-	b.custom_minimum_size=Vector2(0,76)
-	b.autowrap_mode=TextServer.AUTOWRAP_OFF
-	b.clip_text=true
-	b.text_overrun_behavior=TextServer.OVERRUN_TRIM_ELLIPSIS
-	b.add_theme_font_size_override("font_size",27)
-	return b
 
 func advance():
 	CareerState.advance()
