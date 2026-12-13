@@ -12,6 +12,9 @@ var rng = RandomNumberGenerator.new()
 var tab = "Dashboard"
 
 func _ready():
+	if OS.has_feature("mobile"):
+		DisplayServer.screen_set_orientation(DisplayServer.SCREEN_PORTRAIT)
+	get_window().content_scale_size = Vector2i(720,1280)
 	rng.randomize()
 	theme = Theme.new()
 	theme.default_font_size = 20
@@ -38,7 +41,7 @@ func clear_screen(title: String, subtitle: String):
 	root = VBoxContainer.new()
 	root.add_theme_constant_override("separation",10)
 	margin.add_child(root)
-	var header = HBoxContainer.new()
+	var header = VBoxContainer.new()
 	root.add_child(header)
 	var heading = VBoxContainer.new()
 	heading.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -46,8 +49,12 @@ func clear_screen(title: String, subtitle: String):
 	txt(heading,title,32,Color("d9f4e3"))
 	txt(heading,subtitle,17,Color("9fb5b7"))
 	if CareerState.exists():
+		var nav = HBoxContainer.new()
+		header.add_child(nav)
 		for t in ["Dashboard","Schedule","Rankings","Profile","History"]:
-			var n = btn(header,t,func(): navigate(t))
+			var n = btn(nav,t,func(): navigate(t))
+			n.custom_minimum_size.x = 0
+			n.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 			n.disabled = tab==t
 	var line = HSeparator.new()
 	root.add_child(line)
@@ -64,6 +71,8 @@ func txt(parent: Control, value: String, size: int = 20, color: Color = Color("e
 	var n = Label.new()
 	n.text = value
 	n.add_theme_font_size_override("font_size",size)
+	if parent is VBoxContainer:
+		n.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	n.add_theme_color_override("font_color",color)
 	parent.add_child(n)
 	return n
@@ -96,7 +105,7 @@ func panel(parent: Control) -> VBoxContainer:
 
 func show_creation():
 	clear_screen("CREATE YOUR PLAYER","Your professional career starts here.")
-	var profile = HBoxContainer.new()
+	var profile = VBoxContainer.new()
 	body.add_child(profile)
 	txt(profile,"Player name",20)
 	name_field = LineEdit.new()
@@ -106,14 +115,14 @@ func show_creation():
 	profile.add_child(name_field)
 	name_field.text_changed.connect(func(_s): refresh_rolls())
 	txt(profile,"Age 17  •  Rookie professional",18,Color("a7c7b7"))
-	var row = HBoxContainer.new()
+	var row = VBoxContainer.new()
 	body.add_child(row)
 	txt(row,"Roll 2d8 + 4 per skill (6–20). Each attribute may be rolled once.",19)
 	roll_all = btn(row,"Roll remaining",func():
 		for i in range(11):
 			if rolled[i]<0: roll_skill(i)
 	)
-	var cols = HBoxContainer.new()
+	var cols = VBoxContainer.new()
 	cols.add_theme_constant_override("separation",14)
 	body.add_child(cols)
 	roll_buttons.clear()
@@ -126,7 +135,7 @@ func show_creation():
 			n.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 			var b = btn(r,"Roll",func(): roll_skill(i))
 			roll_buttons.append(b)
-	var footer = HBoxContainer.new()
+	var footer = VBoxContainer.new()
 	body.add_child(footer)
 	roll_total = txt(footer,"",20)
 	roll_total.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -172,7 +181,8 @@ func subtitle() -> String:
 func show_dashboard():
 	tab = "Dashboard"
 	clear_screen("CAREER DASHBOARD",subtitle())
-	var stats = HBoxContainer.new()
+	var stats = GridContainer.new()
+	stats.columns = 2
 	body.add_child(stats)
 	var rank = 1
 	for item in CareerState.rankings():
@@ -206,7 +216,7 @@ func show_dashboard():
 		var e = CareerState.event_at(int(CareerState.data.turn))
 		txt(card,e.name,26)
 		txt(card,"128-player draw  •  %d fortnights" % e.duration,20)
-		var actions = HBoxContainer.new()
+		var actions = VBoxContainer.new()
 		card.add_child(actions)
 		btn(actions,"Enter tournament",func(): CareerState.enter_event(); show_dashboard())
 		btn(actions,"Skip tournament",advance)
@@ -230,7 +240,7 @@ func show_schedule():
 		var p = panel(body)
 		var absolute = (CareerState.season()-1)*26+int(item.start)
 		var result = str(CareerState.data.events_done.get(str(absolute),""))
-		var r = HBoxContainer.new()
+		var r = VBoxContainer.new()
 		p.add_child(r)
 		var n = txt(r,"%02d–%02d  |  %s" % [item.start,item.start+item.duration-1,item.name],22)
 		n.size_flags_horizontal = Control.SIZE_EXPAND_FILL

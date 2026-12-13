@@ -53,6 +53,9 @@ var career_names = ["You","Opponent"]
 var return_button: Button
 
 func _ready():
+	if OS.has_feature("mobile"):
+		DisplayServer.screen_set_orientation(DisplayServer.SCREEN_LANDSCAPE)
+	get_window().content_scale_size = Vector2i(1280,720)
 	seed_value = int(Time.get_unix_time_from_system())
 	sim.rng.seed = seed_value
 	career_match = CareerState.match_requested and CareerState.can_play()
