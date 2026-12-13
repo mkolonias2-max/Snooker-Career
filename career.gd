@@ -27,8 +27,7 @@ func _ready():
 		DisplayServer.screen_set_orientation(DisplayServer.SCREEN_PORTRAIT)
 	get_window().content_scale_size = Vector2i(720,1280)
 	rng.randomize()
-	theme = Theme.new()
-	theme.default_font_size = 20
+	theme = career_theme()
 	if CareerState.menu_seen and CareerState.exists():
 		show_dashboard()
 	elif CareerState.menu_seen and not CareerState.origin_draft.is_empty():
@@ -43,38 +42,44 @@ func clear_screen(title: String, subtitle: String):
 		remove_child(child)
 		child.queue_free()
 	var background = ColorRect.new()
-	background.color = Color("101b21")
+	background.color = Color("0d191b")
 	add_child(background)
 	background.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	var margin = MarginContainer.new()
 	add_child(margin)
 	margin.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	for side in ["left","right","top","bottom"]:
-		margin.add_theme_constant_override("margin_"+side,18)
+		margin.add_theme_constant_override("margin_"+side,22)
 	root = VBoxContainer.new()
-	root.add_theme_constant_override("separation",10)
+	root.add_theme_constant_override("separation",16)
 	margin.add_child(root)
 	var header = VBoxContainer.new()
+	header.add_theme_constant_override("separation",12)
 	root.add_child(header)
 	var heading = VBoxContainer.new()
 	heading.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	header.add_child(heading)
-	txt(heading,title,32,Color("d9f4e3"))
-	txt(heading,subtitle,17,Color("9fb5b7"))
+	txt(heading,"SNOOKER  /  CAREER",20,Color("e5bd75"))
+	txt(heading,title,39,Color("f1f5ec"))
+	txt(heading,subtitle,22,Color("b8c9c4"))
 	if CareerState.exists() and tab!="Saves" and tab!="Creation" and tab!="Origins":
-		var nav = HBoxContainer.new()
+		var nav=GridContainer.new()
+		nav.columns=4
+		nav.add_theme_constant_override("h_separation",8)
+		nav.add_theme_constant_override("v_separation",8)
 		header.add_child(nav)
-		for t in ["Dashboard","Schedule","Rankings","Profile"]:
-			var n = btn(nav,t,func(): navigate(t))
-			n.custom_minimum_size.x = 0
-			n.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-			n.disabled = tab==t
-		var nav2=HBoxContainer.new()
-		header.add_child(nav2)
-		for t in ["Training","History","Management","Saves"]:
-			var n=btn(nav2,t,func(): navigate(t))
+		var pages=["Dashboard","Schedule","Rankings","Profile","Training","History","Management","Saves"]
+		var names=["Home","Tour","Ranks","Player","Train","History","Office","Saves"]
+		for i in range(pages.size()):
+			var page=pages[i]
+			var n=btn(nav,names[i],func(): navigate(page))
+			n.custom_minimum_size=Vector2(0,82)
+			n.add_theme_font_size_override("font_size",27)
 			n.size_flags_horizontal=Control.SIZE_EXPAND_FILL
-			n.disabled=tab==t
+			n.disabled=tab==page
+			if tab==page:
+				n.add_theme_stylebox_override("disabled",skin(Color("245a47"),Color("7ed1a0"),12,8))
+				n.add_theme_color_override("font_disabled_color",Color("ffffff"))
 	var line = HSeparator.new()
 	root.add_child(line)
 	var scroll = ScrollContainer.new()
@@ -83,13 +88,13 @@ func clear_screen(title: String, subtitle: String):
 	root.add_child(scroll)
 	body = VBoxContainer.new()
 	body.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	body.add_theme_constant_override("separation",10)
+	body.add_theme_constant_override("separation",18)
 	scroll.add_child(body)
 
 func txt(parent: Control, value: String, size: int = 20, color: Color = Color("e2e9e9")) -> Label:
 	var n = Label.new()
 	n.text = value
-	n.add_theme_font_size_override("font_size",size)
+	n.add_theme_font_size_override("font_size",maxi(26,roundi(size*1.25)))
 	if parent is VBoxContainer:
 		n.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	n.add_theme_color_override("font_color",color)
@@ -99,8 +104,10 @@ func txt(parent: Control, value: String, size: int = 20, color: Color = Color("e
 func btn(parent: Control, title: String, callback: Callable) -> Button:
 	var n = Button.new()
 	n.text = title
-	n.custom_minimum_size = Vector2(115,44)
-	n.add_theme_font_size_override("font_size",18)
+	n.custom_minimum_size = Vector2(0,88)
+	n.add_theme_font_size_override("font_size",30)
+	n.autowrap_mode=TextServer.AUTOWRAP_WORD_SMART
+	n.size_flags_horizontal=Control.SIZE_EXPAND_FILL
 	n.pressed.connect(callback)
 	parent.add_child(n)
 	return n
@@ -108,17 +115,11 @@ func btn(parent: Control, title: String, callback: Callable) -> Button:
 func panel(parent: Control) -> VBoxContainer:
 	var p = PanelContainer.new()
 	p.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	var style = StyleBoxFlat.new()
-	style.bg_color = Color("192b32")
-	style.set_corner_radius_all(8)
-	style.content_margin_left = 14
-	style.content_margin_right = 14
-	style.content_margin_top = 9
-	style.content_margin_bottom = 9
+	var style=skin(Color("172d2c"),Color("34504b"),18,18)
 	p.add_theme_stylebox_override("panel",style)
 	parent.add_child(p)
 	var v = VBoxContainer.new()
-	v.add_theme_constant_override("separation",5)
+	v.add_theme_constant_override("separation",12)
 	p.add_child(v)
 	return v
 
@@ -131,12 +132,14 @@ func show_creation():
 	name_field = LineEdit.new()
 	name_field.placeholder_text = "Enter your name"
 	name_field.max_length = 36
+	name_field.custom_minimum_size.y=88
 	name_field.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	profile.add_child(name_field)
 	name_field.text_changed.connect(func(_s): refresh_rolls())
 	txt(profile,"Starting age (16 or older)",20)
 	age_field=LineEdit.new()
 	age_field.text="17"
+	age_field.custom_minimum_size.y=88
 	age_field.placeholder_text="Starting age"
 	profile.add_child(age_field)
 	age_field.text_changed.connect(func(_value): refresh_rolls())
@@ -212,6 +215,8 @@ func show_dashboard():
 	clear_screen("CAREER DASHBOARD",subtitle())
 	var stats = GridContainer.new()
 	stats.columns = 2
+	stats.add_theme_constant_override("h_separation",12)
+	stats.add_theme_constant_override("v_separation",12)
 	body.add_child(stats)
 	var rank = 1
 	for item in CareerState.rankings():
@@ -220,7 +225,7 @@ func show_dashboard():
 	for item in [["WORLD RANK","Retired" if CareerState.is_retired(0) else ("Amateur" if not CareerState.is_pro(0) else "#"+str(rank))],["ROLLING POINTS",str(CareerState.total_points(0))],["MATCH RECORD","%d–%d" % [CareerState.data.wins,CareerState.data.losses]],["AGE",str(CareerState.age_of(0))],["PRIZE EARNINGS","£"+str(CareerState.data.get("earnings",0))],["BANK BALANCE","£"+str(CareerState.data.finance.cash)]]:
 		var p = panel(stats)
 		txt(p,item[0],15,Color("a7c7b7"))
-		txt(p,item[1],29)
+		txt(p,item[1],36,Color("f5e1b4"))
 	var management=panel(body)
 	var profile=CareerState.player(0)
 	txt(management,"Game plan: "+CareerState.PLANS[int(profile.plan)],18)
@@ -249,8 +254,9 @@ func show_dashboard():
 		var message = "No ranking event" if e.is_empty() else e.name+"  •  "+CareerState.event_kind(e)
 		txt(p,"Fortnight %d  |  %s" % [(t-1)%26+1,message],20)
 	var card = panel(body)
+	body.move_child(card,0)
+	txt(card,"NEXT ACTION",19,Color("e5bd75"))
 	if CareerState.active_event():
-		btn(card,"View tournament bracket",show_bracket)
 		var e: Dictionary = CareerState.data.event
 		var opponent = CareerState.player(CareerState.opponent_id())
 		txt(card,e.info.name+"  •  "+CareerState.ROUND_NAMES[int(e.round)],26)
@@ -263,6 +269,7 @@ func show_dashboard():
 			if CareerState.data.get("match_snapshot",{}).is_empty(): btn(card,"Simulate match (fast)",func(): CareerState.fast_match(); show_dashboard())
 		else:
 			btn(card,"Advance to next fortnight",advance)
+		btn(card,"View tournament bracket",show_bracket)
 	elif not CareerState.data.get("spectator_event",{}).is_empty():
 		txt(card,"TOURNAMENT CONTINUES",24)
 		txt(card,str(CareerState.data.spectator_event.info.name)+" • "+CareerState.ROUND_NAMES[int(CareerState.data.spectator_event.round)],20)
@@ -332,13 +339,11 @@ func show_rankings():
 	txt(our,("RETIRED — not ranked" if CareerState.is_retired(0) else "AMATEUR — qualify via Q School") if player_rank<0 else "YOUR RANK: #%d   |   %d points" % [player_rank+1,list[player_rank].points],24,Color("a7e4ba"))
 	for i in range(list.size()):
 		var item = list[i]
-		var row = HBoxContainer.new()
-		body.add_child(row)
-		var num = txt(row,"%3d" % (i+1),19)
-		num.custom_minimum_size.x = 65
-		var n = btn(row,CareerState.player(item.id).name,func(): show_tour_profile(int(item.id)))
-		n.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		txt(row,"%d yrs • %d" % [CareerState.age_of(int(item.id)),item.points],20)
+		var card=panel(body)
+		var n=btn(card,"#%d  %s" % [i+1,CareerState.player(item.id).name],func(): show_tour_profile(int(item.id)))
+		n.alignment=HORIZONTAL_ALIGNMENT_LEFT
+		n.custom_minimum_size.y=82
+		txt(card,"Age %d   •   £%d ranking earnings" % [CareerState.age_of(int(item.id)),item.points],21,Color("b8c9c4"))
 
 func show_profile():
 	clear_screen("PLAYER PROFILE",subtitle())
@@ -348,19 +353,12 @@ func show_profile():
 		var trait_panel=panel(body)
 		txt(trait_panel,"ORIGINS TRAITS",21,Color("a7c7b7"))
 		for k in Origins.TRAITS: txt(trait_panel,"%s: %d / 100" % [k.capitalize(),int(CareerState.data.origins.traits[k])],18)
+	var attributes=panel(body)
+	txt(attributes,"ATTRIBUTES",26,Color("e5bd75"))
+	txt(attributes,"Every skill can reach 100. Higher ratings develop more slowly.",21,Color("b8c9c4"))
 	for i in range(11):
-		var r = HBoxContainer.new()
-		body.add_child(r)
-		var n = txt(r,CareerState.SKILL_NAMES[i],20)
-		n.custom_minimum_size.x = 320
-		var bar = ProgressBar.new()
-		bar.max_value = 100
-		bar.value = p.skills[i]
-		bar.show_percentage = false
-		bar.custom_minimum_size.y = 22
-		bar.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		r.add_child(bar)
-		txt(r,"%d / %d" % [p.skills[i],p.potential[i]],20)
+		attribute_row(attributes,i,int(p.skills[i]))
+
 
 func show_history():
 	clear_screen("CAREER HISTORY",subtitle())
@@ -447,7 +445,7 @@ func show_saves():
 
 func show_training():
 	clear_screen("WEEKLY TRAINING",subtitle())
-	txt(body,"Choose one skill for each week. Training resolves when the fortnight advances; improvement is not guaranteed.",20)
+	txt(body,"Choose one skill for each week. Improvement gets harder at higher ratings. Aptitude, coaching, age and practice facilities affect the rate.",22)
 	for week in range(2):
 		var p=panel(body)
 		txt(p,"WEEK %d" % (week+1),23,Color("a7c7b7"))
@@ -456,7 +454,7 @@ func show_training():
 		for i in range(11):
 			select.add_item("%s (%d/100)" % [CareerState.SKILL_NAMES[i],CareerState.player(0).skills[i]])
 		select.select(int(CareerState.data.training_focus[week])+1)
-		select.custom_minimum_size.y=54
+		select.custom_minimum_size.y=88
 		p.add_child(select)
 		select.item_selected.connect(func(i): CareerState.set_training(week,i-1))
 	var history=panel(body)
@@ -491,10 +489,12 @@ func show_origin_setup():
 	var n=LineEdit.new()
 	n.placeholder_text="Enter your name"
 	n.max_length=36
+	n.custom_minimum_size.y=88
 	p.add_child(n)
 	txt(p,"Age when you first attempt Q School (16+)",20)
 	var a=LineEdit.new()
 	a.text="17"
+	a.custom_minimum_size.y=88
 	p.add_child(a)
 	txt(p,"Begin at age five. Later entry ages include additional adult-life events.",18,Color("a7c7b7"))
 	var start=btn(p,"Begin Origins",func():
@@ -541,7 +541,7 @@ func show_origins():
 		txt(p,str(event[2]),22)
 		for i in range(3):
 			var choice=btn(p,str(event[3+i][0]),func(): CareerState.origin_choose(i); show_origins())
-			choice.custom_minimum_size.y=68
+			choice.custom_minimum_size.y=108
 			choice.autowrap_mode=TextServer.AUTOWRAP_WORD_SMART
 		var traits=panel(body)
 		txt(traits,"YOUR BACKGROUND",17,Color("a7c7b7"))
@@ -567,7 +567,7 @@ func show_origin_mini(d:Dictionary):
 			CareerState.origin_mini(roundi(clampf(1.0-absf(v-mini_target)*3.0,0.0,1.0)*100.0))
 			show_origins()
 		)
-		mini_action.custom_minimum_size.y=72
+		mini_action.custom_minimum_size.y=100
 		mini_mode="timing"
 	elif kind=="reaction":
 		txt(p,"REACTION TEST",27,Color("d9f4e3"))
@@ -580,7 +580,7 @@ func show_origin_mini(d:Dictionary):
 			CareerState.origin_mini(score)
 			show_origins()
 		)
-		mini_action.custom_minimum_size.y=72
+		mini_action.custom_minimum_size.y=100
 		mini_mode="reaction"
 	else:
 		txt(p,"PATTERN MEMORY",27,Color("d9f4e3"))
@@ -597,7 +597,7 @@ func show_origin_mini(d:Dictionary):
 				CareerState.origin_memory(i)
 				show_origins()
 			)
-			b.custom_minimum_size=Vector2(120,76)
+			b.custom_minimum_size=Vector2(120,100)
 			b.size_flags_horizontal=Control.SIZE_EXPAND_FILL
 			b.disabled=guesses.is_empty()
 			memory_buttons.append(b)
@@ -626,7 +626,7 @@ func select_management(parent:Control,title:String,options:Array,key:String):
 	var selector=OptionButton.new()
 	for name in options: selector.add_item(str(name))
 	selector.select(int(CareerState.data.finance[key]))
-	selector.custom_minimum_size.y=50
+	selector.custom_minimum_size.y=88
 	parent.add_child(selector)
 	selector.item_selected.connect(func(i): CareerState.set_management(key,i); show_management())
 
@@ -643,7 +643,7 @@ func show_management():
 	var plan=OptionButton.new()
 	for n in CareerState.PLANS: plan.add_item(n)
 	plan.select(int(CareerState.player(0).plan))
-	plan.custom_minimum_size.y=50
+	plan.custom_minimum_size.y=88
 	plans.add_child(plan)
 	plan.item_selected.connect(func(i): CareerState.set_plan(i))
 	txt(plans,"Styles change shot execution and the balance of attacking and safety skills.",18)
@@ -670,7 +670,7 @@ func show_tour_profile(id:int):
 	var h2h=CareerState.player(0).rivals.get(str(id),{})
 	if id!=0 and not h2h.is_empty(): txt(panel_stats,"Your head-to-head: %d–%d" % [h2h.wins,h2h.losses],20)
 	var skills=panel(body)
-	for i in range(11): txt(skills,"%s: %d / %d" % [CareerState.SKILL_NAMES[i],p.skills[i],p.potential[i]],19)
+	for i in range(11): attribute_row(skills,i,int(p.skills[i]))
 	var results=panel(body)
 	txt(results,"RECENT MATCHES",22,Color("a7c7b7"))
 	var archive:Array=CareerState.data.match_archive
@@ -706,3 +706,54 @@ func show_bracket():
 				if CareerState.request_watch(a,b): get_tree().change_scene_to_file("res://Main.tscn")
 			)
 		elif a==0 or b==0: txt(p,"Your match",18,Color("a7e4ba"))
+
+func skin(fill:Color,edge:Color,radius:int,padding:int)->StyleBoxFlat:
+	var style=StyleBoxFlat.new()
+	style.bg_color=fill
+	style.border_color=edge
+	style.set_border_width_all(2)
+	style.set_corner_radius_all(radius)
+	style.content_margin_left=padding
+	style.content_margin_right=padding
+	style.content_margin_top=padding
+	style.content_margin_bottom=padding
+	return style
+
+func career_theme()->Theme:
+	var th=Theme.new()
+	th.default_font_size=29
+	for kind in ["Button","OptionButton"]:
+		th.set_stylebox("normal",kind,skin(Color("1d493a"),Color("376654"),14,12))
+		th.set_stylebox("hover",kind,skin(Color("285c49"),Color("8dd0a5"),14,12))
+		th.set_stylebox("pressed",kind,skin(Color("306b52"),Color("a4dfb8"),14,12))
+		th.set_stylebox("disabled",kind,skin(Color("243733"),Color("40534c"),14,12))
+		th.set_stylebox("focus",kind,skin(Color("00000000"),Color("e5bd75"),14,2))
+		th.set_color("font_color",kind,Color("f2f7ed"))
+		th.set_color("font_disabled_color",kind,Color("84978f"))
+	th.set_stylebox("normal","LineEdit",skin(Color("102422"),Color("477366"),12,14))
+	th.set_stylebox("focus","LineEdit",skin(Color("102422"),Color("e5bd75"),12,14))
+	th.set_color("font_color","LineEdit",Color("ffffff"))
+	th.set_color("font_placeholder_color","LineEdit",Color("a6bbb1"))
+	th.set_stylebox("panel","PopupMenu",skin(Color("193b31"),Color("6b9280"),12,8))
+	th.set_stylebox("hover","PopupMenu",skin(Color("32634e"),Color("8bd8a7"),8,8))
+	th.set_constant("v_separation","PopupMenu",20)
+	th.set_stylebox("background","ProgressBar",skin(Color("0b201d"),Color("34554c"),8,0))
+	th.set_stylebox("fill","ProgressBar",skin(Color("70ba93"),Color("70ba93"),8,0))
+	th.set_constant("separation","HBoxContainer",12)
+	th.set_constant("separation","VBoxContainer",10)
+	return th
+
+func attribute_row(parent:Control,index:int,value:int):
+	var heading=HBoxContainer.new()
+	parent.add_child(heading)
+	var name=txt(heading,CareerState.SKILL_NAMES[index],22)
+	name.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+	name.autowrap_mode=TextServer.AUTOWRAP_WORD_SMART
+	var value_label=txt(heading,"%d / 100" % value,25,Color("f5e1b4"))
+	value_label.horizontal_alignment=HORIZONTAL_ALIGNMENT_RIGHT
+	var bar=ProgressBar.new()
+	bar.max_value=100
+	bar.value=value
+	bar.show_percentage=false
+	bar.custom_minimum_size.y=26
+	parent.add_child(bar)

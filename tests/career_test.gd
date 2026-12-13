@@ -276,7 +276,13 @@ func verify_origins(s):
 
 func verify_management(s):
 	s.create_player("Systems",[70,70,70,70,70,70,70,70,70,70,70])
-	check(int(s.player(0).potential[0])>=70,"Individual potential")
+	check(not s.player(0).has("potential") and s.player(0).aptitude.size()==11,"Aptitude replaces individual ceilings")
+	var chance=s.training_chance(0,0)
+	s.player(0).skills[0]=95
+	check(s.training_chance(0,0)>0.0 and s.training_chance(0,0)<chance,"Elite development remains possible but slower")
+	s.player(0).skills[0]=100
+	check(s.training_chance(0,0)==0.0,"Shared 100 point scale preserved")
+	s.player(0).skills[0]=70
 	var normal=s.effective_skills(0)
 	s.set_plan(1)
 	var attack=s.effective_skills(0)
@@ -351,6 +357,7 @@ func verify_instant_result(s):
 	var scene=load("res://Main.tscn").instantiate()
 	root.add_child(scene)
 	check(scene.career_match and scene.target_frames==18,"World final opens as career best of 35")
+	check(scene.format_label.text=="BEST OF 35   •   FIRST TO 18","Dedicated match format scoreboard")
 	scene.frames=[13,8]
 	scene.between_frames=true
 	scene.high_break=[104,72]

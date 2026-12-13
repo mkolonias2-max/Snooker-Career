@@ -21,6 +21,7 @@ var camera: Camera3D
 var arena:Node3D
 var camera_index=0
 var score_label: Label
+var format_label: Label
 var status_label: Label
 var snooker_label: Label
 var log_label: RichTextLabel
@@ -148,7 +149,7 @@ func make_ui():
 	var top = PanelContainer.new()
 	base.add_child(top)
 	top.set_anchors_and_offsets_preset(Control.PRESET_TOP_WIDE)
-	top.offset_bottom = 128
+	top.offset_bottom = 164
 	var top_style=StyleBoxFlat.new()
 	top_style.bg_color=Color("101c26e8")
 	top.add_theme_stylebox_override("panel",top_style)
@@ -187,6 +188,9 @@ func make_ui():
 		button(settings,"New match",start_match)
 	score_label = label(topcol,"",28)
 	score_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	format_label=label(topcol,"",28)
+	format_label.horizontal_alignment=HORIZONTAL_ALIGNMENT_CENTER
+	format_label.add_theme_color_override("font_color",Color("f3d193"))
 	status_label = label(topcol,"",18)
 	status_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	snooker_label=label(topcol,"",20)
@@ -284,7 +288,8 @@ func sync_meshes():
 func update_score():
 	score_label.text = "%s  %d   [%d – %d]   %d  %s" % [who(0),scores[0],frames[0],frames[1],scores[1],who(1)]
 	var target = "colour" if phase==0 else BALL_NAMES[phase]
-	status_label.text = "Best of %d   •   %s   •   %s on   •   Break %d   •   %d reds" % [target_frames*2-1,who(active),target,current_break,sim.reds()]
+	format_label.text="BEST OF %d   •   FIRST TO %d" % [target_frames*2-1,target_frames]
+	status_label.text = "%s   •   %s on   •   Break %d   •   %d reds" % [who(active),target,current_break,sim.reds()]
 	skill_label.text = "%s vs %s   |   Highest breaks %d / %d" % [who(0) if career_match or watch_match else NAMES[selected[0]],who(1) if career_match or watch_match else NAMES[selected[1]],high_break[0],high_break[1]]
 	if not between_frames and not match_over:
 		var remaining=sim.points_remaining(phase)

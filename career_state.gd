@@ -118,15 +118,11 @@ func train_fortnight():
 		var skill=int(data.training_focus[week])
 		if skill<0 or skill>=11: continue
 		var level=int(player(0).skills[skill])
-		var ceiling=int(player(0).potential[skill])
-		var chance=clampf((0.94-float(level)*0.0075)*training_age_factor(0,skill)*origin_training_factor()*training_support(skill),0.025,0.95)
-		var gain=1 if level<ceiling and rng.randf()<chance else 0
-		if level>=ceiling and ceiling<100 and rng.randf()<0.008*training_support(skill):
-			player(0).potential[skill]=ceiling+1
-			gain=1
-			add_news("%s makes a breakthrough in %s." % [player(0).name,SKILL_NAMES[skill]])
-		player(0).skills[skill]=mini(int(player(0).potential[skill]),level+gain)
-		var report="%s: %d → %d" % [SKILL_NAMES[skill],level,level+gain] if gain>0 else SKILL_NAMES[skill]+(": already at maximum" if level>=ceiling else ": no improvement")
+		var chance=training_chance(0,skill)
+		var gain=1 if level<100 and rng.randf()<chance else 0
+		player(0).skills[skill]=mini(100,level+gain)
+		if gain>0 and level>=94: add_news("%s makes a breakthrough in %s." % [player(0).name,SKILL_NAMES[skill]])
+		var report="%s: %d → %d" % [SKILL_NAMES[skill],level,level+gain] if gain>0 else SKILL_NAMES[skill]+(": at maximum" if level>=100 else ": no improvement")
 		data.training_log.append({"turn":int(data.turn),"week":week+1,"text":report})
 	while data.training_log.size()>104: data.training_log.pop_front()
 
@@ -519,14 +515,14 @@ func develop_player(id:int):
 		var level=int(p.skills[i])
 		var delta=0
 		if id!=0 and not is_retired(id) and adjusted<28.0:
-			var growth=clampf((28.0-adjusted)*0.12*(1.0-float(level)/115.0),0.0,3.0)
+			var growth=clampf((28.0-adjusted)*0.16*mastery_rate(level)*float(p.get("learning_speed",1.0))*float(p.get("aptitude",[1,1,1,1,1,1,1,1,1,1,1])[i]),0.0,3.0)
 			delta=int(growth)+(1 if rng.randf()<fmod(growth,1.0) else 0)
 		elif id!=0 and not is_retired(id) and mental and adjusted<onset:
-			if rng.randf()<0.22: delta=1
+			if rng.randf()<0.55*mastery_rate(level)*float(p.get("learning_speed",1.0)): delta=1
 		if adjusted>onset:
 			var rate=minf(4.0,(adjusted-onset)*(0.053 if physical else (0.032 if mental else 0.043))*resilience)
 			delta-=int(rate)+(1 if rng.randf()<fmod(rate,1.0) else 0)
-		p.skills[i]=clampi(level+delta,1,int(p.get("potential",[100,100,100,100,100,100,100,100,100,100,100])[i]))
+		p.skills[i]=clampi(level+delta,1,100)
 
 func add_prospect(amateur:bool=false):
 	var first=["Jack","Oliver","Ethan","Ryan","Liam","Daniel","Alex","Thomas","Callum","Ben","Luke","Noah","Adam","George","Harry","Jamie","Isaac","Jacob","Leo","Max","Sam","Nathan","Dylan","Owen"]
@@ -697,14 +693,16 @@ func finish_origin()->bool:
 	return true
 
 func ensure_player_systems(p:Dictionary):
-	if not p.has("potential"):
+	# Aptitude influences development speed, never an individual skill ceiling.
+	if not p.has("aptitude"):
 		var prng=RandomNumberGenerator.new()
-		prng.seed=123457+int(p.id)*617
-		var potentials:Array=[]
-		for level in p.skills: potentials.append(mini(100,int(level)+prng.randi_range(10,33)))
-		p["potential"]=potentials
-		p["learning_speed"]=prng.randf_range(0.82,1.18)
-		p["plan"]=0 if int(p.id)==0 else prng.randi_range(0,PLANS.size()-1)
+		prng.seed=123457+int(p.id)*617+int(p.age)*31
+		var aptitude:Array=[]
+		for i in range(11): aptitude.append(prng.randf_range(0.78,1.22))
+		p["aptitude"]=aptitude
+		if not p.has("learning_speed"): p["learning_speed"]=prng.randf_range(0.82,1.18)
+		if not p.has("plan"): p["plan"]=0 if int(p.id)==0 else prng.randi_range(0,PLANS.size()-1)
+	p.erase("potential")
 	# Discard obsolete temporary modifiers in older saves.
 	for key in ["form","confidence","fatigue"]: p.erase(key)
 	if not p.has("card_until"): p["card_until"]=season()+1
@@ -982,3 +980,14 @@ func location_for(event:Dictionary)->String:
 	if n=="Scottish Open": return "Scotland"
 	if n=="Welsh Open": return "Wales"
 	return "United Kingdom"
+
+func mastery_rate(level:int)->float:
+	if level>=100: return 0.0
+	return minf(0.92,0.008+0.75*pow(float(100-maxi(1,level))/75.0,1.35))
+
+func training_chance(id:int,skill:int)->float:
+	var p=player(id)
+	var level=int(p.skills[skill])
+	if level>=100: return 0.0
+	var support=training_support(skill)*origin_training_factor() if id==0 else float(p.learning_speed)
+	return clampf(mastery_rate(level)*training_age_factor(id,skill)*support*float(p.aptitude[skill]),0.001,0.95)
