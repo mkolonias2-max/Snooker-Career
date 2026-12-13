@@ -69,7 +69,7 @@ func verify_resumed_match(s):
 	if not s.can_play():
 		check(false,"Playable match available")
 		return
-		var table=preload("res://table_sim.gd").new()
+	var table=preload("res://table_sim.gd").new()
 	table.rack()
 	var saved_balls:Array=[]
 	for i in range(table.balls.size()):
