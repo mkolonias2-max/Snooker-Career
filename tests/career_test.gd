@@ -33,9 +33,17 @@ func run_checks():
 	check(s.data.history.size()==4 and s.data.wins==3 and s.data.losses==1,"Actual record retained")
 	s.load_career()
 	check(s.total_points(0)==1600 and s.data.history.size()==4,"Career reload")
-	check(s.advance() and s.can_enter(),"Next tournament available")
-	check(s.advance() and not s.active_event(),"Skip tournament without player match")
+	check(s.advance() and not s.can_enter(),"Rookie cannot enter Shanghai Masters")
+	check(s.advance() and s.can_enter(),"Ineligible invitational is simulated without rookie")
+	check(s.advance() and not s.active_event(),"Skip open event without player match")
 	check(s.total_points(0)==1600,"Skipped event no player points")
+	var types = {"Ranking":0,"Invitational":0,"Seniors":0}
+	for e in s.CALENDAR: types[e.kind]+=1
+	check(types.Ranking==18 and types.Invitational==4 and types.Seniors==1,"Full official tour roster and Seniors")
+	var before = s.total_points(0)
+	s.award(0,7,s.CALENDAR[1])
+	check(s.total_points(0)==before,"Invitational prize never counts toward world rank")
+	check(not s.eligible_field(s.CALENDAR.back()).has(0),"Rookie ineligible for seniors")
 	s.data.turn=53
 	check(s.total_points(0)==0,"Points expire after 52 fortnights")
 	if failures==0: print("Career checks passed")

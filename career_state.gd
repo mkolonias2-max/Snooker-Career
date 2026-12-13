@@ -4,16 +4,31 @@ const SKILL_NAMES = ["Long Potting","Break-Building Efficiency","Cue Ball Contro
 const SAVE_PATH = "user://career_v1.json"
 const ROUND_NAMES = ["Last 128","Last 64","Last 32","Last 16","Quarter-final","Semi-final","Final"]
 const POINTS = [360,600,1000,1600,2500,4000,6000,10000]
+# Official 2026/27 event roster; compressed game dates, estimated prize tables.
 const CALENDAR = [
-	{"name":"Wessex Open","start":1,"duration":2,"major":false},
-	{"name":"Northbridge Classic","start":3,"duration":2,"major":false},
-	{"name":"Crown Major I","start":5,"duration":3,"major":true},
-	{"name":"Welsh Classic","start":9,"duration":2,"major":false},
-	{"name":"European Open","start":11,"duration":2,"major":false},
-	{"name":"Crown Major II","start":13,"duration":3,"major":true},
-	{"name":"Scottish Open","start":17,"duration":2,"major":false},
-	{"name":"Continental Masters","start":19,"duration":2,"major":false},
-	{"name":"World Championship","start":22,"duration":3,"major":true}]
+	{"name":"Championship League (Ranking)","start":1,"duration":2,"kind":"Ranking","field":128,"entry":"open","prize":33000,"formats":[5,5,5,5,5,5,5],"major":false},
+	{"name":"Shanghai Masters","start":3,"duration":1,"kind":"Invitational","field":24,"entry":"world","prize":210000,"formats":[11,11,11,11,11,19,21],"major":false},
+	{"name":"China Open","start":4,"duration":1,"kind":"Ranking","field":128,"entry":"open","prize":250000,"formats":[9,9,9,9,9,19,19],"major":false},
+	{"name":"Wuhan Open","start":5,"duration":1,"kind":"Ranking","field":128,"entry":"open","prize":140000,"formats":[9,9,9,9,9,11,19],"major":false},
+	{"name":"British Open","start":6,"duration":1,"kind":"Ranking","field":128,"entry":"open","prize":100000,"formats":[7,7,7,7,9,11,19],"major":false},
+	{"name":"English Open","start":7,"duration":1,"kind":"Ranking","field":128,"entry":"open","prize":100000,"formats":[7,7,7,7,9,11,17],"major":false},
+	{"name":"Shenzhen Open","start":8,"duration":1,"kind":"Ranking","field":128,"entry":"open","prize":177000,"formats":[9,9,9,9,9,11,19],"major":false},
+	{"name":"Northern Ireland Open","start":9,"duration":1,"kind":"Ranking","field":128,"entry":"open","prize":100000,"formats":[7,7,7,7,9,11,17],"major":false},
+	{"name":"International Championship","start":10,"duration":1,"kind":"Ranking","field":128,"entry":"open","prize":175000,"formats":[11,11,11,11,11,17,19],"major":false},
+	{"name":"Champion of Champions","start":11,"duration":1,"kind":"Invitational","field":16,"entry":"champions","prize":150000,"formats":[7,7,7,7,11,11,19],"major":false},
+	{"name":"UK Championship","start":12,"duration":1,"kind":"Ranking","field":128,"entry":"open","prize":312500,"formats":[11,11,11,11,11,11,19],"major":true},
+	{"name":"Shoot Out","start":13,"duration":1,"kind":"Ranking","field":128,"entry":"open","prize":50000,"formats":[1,1,1,1,1,1,1],"major":false},
+	{"name":"Scottish Open","start":14,"duration":1,"kind":"Ranking","field":128,"entry":"open","prize":100000,"formats":[7,7,7,7,9,11,17],"major":false},
+	{"name":"Championship League (Invitational)","start":15,"duration":1,"kind":"Invitational","field":25,"entry":"world","prize":33000,"formats":[5,5,5,5,5,5,5],"major":false},
+	{"name":"Masters","start":16,"duration":1,"kind":"Invitational","field":16,"entry":"world","prize":350000,"formats":[11,11,11,11,11,11,19],"major":true},
+	{"name":"German Masters","start":17,"duration":1,"kind":"Ranking","field":128,"entry":"open","prize":100000,"formats":[9,9,9,9,9,11,19],"major":false},
+	{"name":"Welsh Open","start":18,"duration":1,"kind":"Ranking","field":128,"entry":"open","prize":100000,"formats":[7,7,7,7,9,11,17],"major":false},
+	{"name":"World Grand Prix","start":19,"duration":1,"kind":"Ranking","field":32,"entry":"season","prize":180000,"formats":[7,7,7,7,9,11,19],"major":false},
+	{"name":"Players Championship","start":20,"duration":1,"kind":"Ranking","field":16,"entry":"season","prize":150000,"formats":[11,11,11,11,11,11,19],"major":false},
+	{"name":"World Open","start":21,"duration":1,"kind":"Ranking","field":128,"entry":"open","prize":175000,"formats":[9,9,9,9,9,11,19],"major":false},
+	{"name":"Tour Championship","start":22,"duration":1,"kind":"Ranking","field":12,"entry":"season","prize":150000,"formats":[19,19,19,19,19,19,19],"major":false},
+	{"name":"World Championship","start":23,"duration":3,"kind":"Ranking","field":128,"entry":"open","prize":625000,"formats":[19,19,19,19,25,33,35],"major":true},
+	{"name":"World Seniors Championship","start":26,"duration":1,"kind":"Seniors","field":24,"entry":"seniors","prize":50000,"formats":[7,7,7,7,7,9,9],"major":false}]
 var data: Dictionary = {}
 var rng = RandomNumberGenerator.new()
 var match_requested = false
@@ -32,13 +47,15 @@ func load_career():
 	var parsed = JSON.parse_string(file.get_as_text())
 	if parsed is Dictionary and parsed.get("version",0)==1 and parsed.has("players"):
 		data = parsed
+		if not data.has("earnings"): data["earnings"] = 0
+		if not data.has("champions"): data["champions"] = []
 
 func save_career():
 	var file = FileAccess.open(SAVE_PATH,FileAccess.WRITE)
 	if file != null: file.store_string(JSON.stringify(data))
 
 func create_player(player_name: String, ratings: Array):
-	data = {"version":1,"turn":1,"players":[],"ledger":[],"events_done":{},"event":{},"history":[],"wins":0,"losses":0}
+	data = {"version":1,"turn":1,"players":[],"ledger":[],"events_done":{},"event":{},"history":[],"wins":0,"losses":0,"earnings":0,"champions":[]}
 	data.players.append({"id":0,"name":player_name,"age":17,"skills":ratings.duplicate()})
 	var first = ["Jack","Oliver","Rhys","Liam","Viktor","Marco","Tom","Dylan","Mason","Jamie","Kacper","Hugo","Jonas","Gareth","Callum","Rafi"]
 	var last = ["Maddock","Harland","Sarenko","Bellini","Ellison","Mercer","Kydd","Keel","Nowak","Langlois","Bremer","Vale","Rowe","Qureshi","Doyle","Parker"]
@@ -80,11 +97,11 @@ func total_points(id: int) -> int:
 		if int(entry.id)==id and int(data.turn)-int(entry.turn)<52: total += int(entry.points)
 	return total
 
-func rankings() -> Array:
+func rankings(one_year: bool = false) -> Array:
 	var result: Array = []
 	var totals: Dictionary = {}
 	for entry in data.ledger:
-		if int(data.turn)-int(entry.turn)<52:
+		if int(data.turn)-int(entry.turn)<52 and (not one_year or int(entry.turn)>=(season()-1)*26+1):
 			var id = int(entry.id)
 			totals[id] = int(totals.get(id,0))+int(entry.points)
 	for i in range(data.players.size()):
@@ -95,22 +112,84 @@ func rankings() -> Array:
 func active_event() -> bool:
 	return not data.get("event",{}).is_empty()
 
+func event_kind(e: Dictionary) -> String:
+	return str(e.get("kind","Ranking"))
+
+func age_of(id: int) -> int:
+	return int(player(id).age)+season()-1
+
+func eligible_field(e: Dictionary) -> Array:
+	var n = int(e.get("field",128))
+	var rule = str(e.get("entry","open"))
+	var result: Array = []
+	if rule=="open":
+		for i in range(data.players.size()): result.append(i)
+		return result
+	if rule=="champions":
+		for item in data.get("champions",[]):
+			if int(data.turn)-int(item.turn)<26 and not result.has(int(item.id)): result.append(int(item.id))
+		if result.size()>n: result.resize(n)
+	for item in rankings(rule=="season"):
+		var id = int(item.id)
+		if rule=="seniors" and age_of(id)<40: continue
+		if not result.has(id): result.append(id)
+		if result.size()>=n: break
+	return result
+
+func eligibility(e: Dictionary) -> String:
+	if e.is_empty(): return ""
+	var rule = str(e.get("entry","open"))
+	match rule:
+		"open": return "Open to tour players"
+		"seniors": return "Age 40+; limited senior field"
+		"season": return "Top %d on season ranking" % e.field
+		"champions": return "Recent event champions; remaining places by world rank"
+		_: return "Top %d by world rank (simulated invitation)" % e.field
+
 func can_enter() -> bool:
 	if active_event(): return false
 	var e = event_at(int(data.turn))
-	return not e.is_empty() and int(data.turn)==int(e.absolute_start) and not data.events_done.has(event_key(e))
+	return not e.is_empty() and int(data.turn)==int(e.absolute_start) and not data.events_done.has(event_key(e)) and eligible_field(e).has(0)
 
-func enter_event() -> bool:
-	if not can_enter(): return false
-	var e = event_at(int(data.turn))
-	var draw: Array = []
-	for i in range(128): draw.append(i)
+func shuffled(draw: Array) -> Array:
 	for i in range(draw.size()-1,0,-1):
 		var j = rng.randi_range(0,i)
 		var temp = draw[i]
 		draw[i] = draw[j]
 		draw[j] = temp
-	data.event = {"info":e,"draw":draw,"round":0,"results":[]}
+	return draw
+
+func new_draw(e: Dictionary, include_player: bool) -> Array:
+	var entrants = eligible_field(e)
+	if not include_player: entrants.erase(0)
+	# Pad to the next power of two; distribute byes to separate pairs.
+	var size = 2
+	while size<entrants.size(): size*=2
+	var byes = size-entrants.size()
+	var draw: Array = []
+	var seeded = entrants.slice(0,byes)
+	var rest = shuffled(entrants.slice(byes))
+	for id in seeded:
+		draw.append(id)
+		draw.append(-1)
+	draw.append_array(rest)
+	return draw
+
+func initial_round(size: int) -> int:
+	var r = 6
+	while size>2:
+		size = int(size/2)
+		r-=1
+	return r
+
+func enter_event() -> bool:
+	if not can_enter(): return false
+	var e = event_at(int(data.turn))
+	var draw = new_draw(e,true)
+	data.event = {"info":e,"draw":draw,"round":initial_round(draw.size()),"results":[]}
+	# A seeded bye needs no match or player input.
+	while active_event() and opponent_id()==-1:
+		resolve_round(true,false)
 	save_career()
 	return true
 
@@ -124,12 +203,13 @@ func opponent_id() -> int:
 func best_of() -> int:
 	if not active_event(): return 7
 	var r = int(data.event.round)
-	if not data.event.info.major:
-		return 9 if r==6 else 7
-	return [9,9,11,11,13,15,17][r]
+	return int(data.event.info.get("formats",[7,7,7,7,9,11,17])[r])
 
 func round_turn(event: Dictionary, r: int) -> int:
-	var offset = [0,0,1,1,2,2,2][r] if event.major else [0,0,1,1,1,1,1][r]
+	var duration = int(event.duration)
+	var offset = 0
+	if duration==2: offset = [0,0,1,1,1,1,1][r]
+	if duration==3: offset = [0,0,1,1,2,2,2][r]
 	return int(event.absolute_start)+offset
 
 func can_play() -> bool:
@@ -137,9 +217,9 @@ func can_play() -> bool:
 
 func advance() -> bool:
 	if active_event() and can_play(): return false
-	if can_enter():
-		var e = event_at(int(data.turn))
-		data.events_done[event_key(e)] = "Skipped"
+	var e = event_at(int(data.turn))
+	if not active_event() and not e.is_empty() and int(data.turn)==int(e.absolute_start) and not data.events_done.has(event_key(e)):
+		data.events_done[event_key(e)] = "Skipped" if eligible_field(e).has(0) else "Not qualified"
 		play_skipped_event(e)
 	data.turn = int(data.turn)+1
 	save_career()
@@ -151,15 +231,34 @@ func average(id: int) -> float:
 	return sum/11.0
 
 func npc_winner(a: int,b: int) -> int:
+	if a<0: return b
+	if b<0: return a
 	var probability = clampf(0.5+(average(a)-average(b))*0.065,0.12,0.88)
 	return a if rng.randf()<probability else b
 
 func award(id: int,round_index: int,event: Dictionary):
-	var pts = POINTS[round_index]*(2 if event.major else 1)
-	data.ledger.append({"id":id,"points":pts,"turn":int(event.absolute_start)})
+	if id<0: return
+	if event_kind(event)=="Ranking":
+		var pts = POINTS[round_index]*(2 if event.major else 1)
+		data.ledger.append({"id":id,"points":pts,"turn":int(event.absolute_start)})
+	if id==0:
+		data.earnings = int(data.get("earnings",0))+roundi(float(event.get("prize",100000))*float(POINTS[round_index])/10000.0)
+	if round_index==7 and event_kind(event)!="Seniors":
+		data.champions.append({"id":id,"turn":int(event.absolute_start)})
 
 func complete_match(won: bool, our_frames: int, their_frames: int, high_break: int):
 	if not active_event() or opponent_id()<0 or not can_play(): return
+	var e: Dictionary = data.event
+	var r = int(e.round)
+	var opp = opponent_id()
+	data.history.append({"event":e.info.name,"round":ROUND_NAMES[r],"opponent":player(opp).name,"us":our_frames,"them":their_frames,"turn":int(data.turn),"break":high_break})
+	var key = "wins" if won else "losses"
+	data[key] = int(data[key])+1
+	resolve_round(won,true)
+	match_requested = false
+	save_career()
+
+func resolve_round(won: bool, played: bool):
 	var e: Dictionary = data.event
 	var r = int(e.round)
 	var opp = opponent_id()
@@ -173,46 +272,28 @@ func complete_match(won: bool, our_frames: int, their_frames: int, high_break: i
 		award(loser,r,e.info)
 		next.append(w)
 		e.results.append({"round":r,"winner":w,"loser":loser})
-	data.history.append({"event":e.info.name,"round":ROUND_NAMES[r],"opponent":player(opp).name,"us":our_frames,"them":their_frames,"turn":int(data.turn),"break":high_break})
-	var key = "wins" if won else "losses"
-	data[key] = int(data[key])+1
 	if won and r<6:
 		e.draw = next
 		e.round = r+1
 	else:
-		# Complete the remaining AI bracket after the human is eliminated.
 		for future in range(r+1,7):
 			var later: Array = []
 			for i in range(0,next.size(),2):
 				var a = int(next[i])
 				var b = int(next[i+1])
 				var w = npc_winner(a,b)
-				var loser = b if w==a else a
-				award(loser,future,e.info)
+				award(b if w==a else a,future,e.info)
 				later.append(w)
-				e.results.append({"round":future,"winner":w,"loser":loser})
 			next = later
 		award(int(next[0]),7,e.info)
 		data.events_done[event_key(e.info)] = "Champion" if won else ROUND_NAMES[r]
 		data.event = {}
-	match_requested = false
-	save_career()
 
 func play_skipped_event(e: Dictionary):
-	var draw: Array = []
-	for id in range(1,128): draw.append(id)
-	for i in range(draw.size()-1,0,-1):
-		var j = rng.randi_range(0,i)
-		var temp = draw[i]
-		draw[i] = draw[j]
-		draw[j] = temp
-	# 127 other tour players: one first-round bye.
-	for r in range(7):
+	var draw = new_draw(e,false)
+	for r in range(initial_round(draw.size()),7):
 		var next: Array = []
 		for i in range(0,draw.size(),2):
-			if i+1==draw.size():
-				next.append(draw[i])
-				continue
 			var a = int(draw[i])
 			var b = int(draw[i+1])
 			var w = npc_winner(a,b)

@@ -15,3 +15,7 @@ Play or advance one shot at a time; Safety overrides the human-side AI for one s
 Includes collisions, cloth drag, cushion rebound, pockets, simplified follow/draw, geometric pot selection, basic safety and escape candidates, red/colour scoring, foul points, respotting, colours and frame/match scoring. Not a complete referee or calibrated professional physics engine: spin, multi-shot planning, snooker/miss/free-ball rules, cue-in-hand, rest and pace modelling and AI safety need further work. Agents, sponsorships and training are not yet implemented.
 
 Godot 4.4.1, Compatibility renderer. Open project.godot in Godot to run on desktop. Android APK build is via Actions, using a debug signing key. Automated physics and career progression checks run before export.
+
+## Official event roster and orientation
+Career screens use portrait; the match scene requests landscape. Calendar includes the 18 ranking events and four invitationals of the 2026/27 WST season plus World Seniors Championship. In-game dates are compressed; prizes, qualification details and match formats are simplified. Both Championship League events currently use knockout brackets rather than real groups, Shoot Out uses one frame without the special timer, and senior entries use age and world ranking as a placeholder for separate qualification. Fictional tour players remain in this prototype.
+Sources: https://www.wst.tv/snookerforbeginners/howdoestheprotourwork/ ; https://www.wst.tv/tournaments/ ; https://www.seniorssnooker.com/tickets-on-sale-now-for-2027-world-seniors-snooker-championship/

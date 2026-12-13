@@ -188,7 +188,7 @@ func show_dashboard():
 	for item in CareerState.rankings():
 		if item.id==0: break
 		rank += 1
-	for item in [["WORLD RANK","#"+str(rank)],["ROLLING POINTS",str(CareerState.total_points(0))],["MATCH RECORD","%d–%d" % [CareerState.data.wins,CareerState.data.losses]],["AGE",str(17+CareerState.season()-1)]]:
+	for item in [["WORLD RANK","#"+str(rank)],["ROLLING POINTS",str(CareerState.total_points(0))],["MATCH RECORD","%d–%d" % [CareerState.data.wins,CareerState.data.losses]],["AGE",str(17+CareerState.season()-1)],["PRIZE EARNINGS","£"+str(CareerState.data.get("earnings",0))]]:
 		var p = panel(stats)
 		txt(p,item[0],15,Color("a7c7b7"))
 		txt(p,item[1],29)
@@ -197,7 +197,7 @@ func show_dashboard():
 	for offset in range(2):
 		var t = int(CareerState.data.turn)+offset
 		var e = CareerState.event_at(t)
-		var message = "No ranking event" if e.is_empty() else e.name+("  •  Major" if e.major else "  •  Ranking")
+		var message = "No ranking event" if e.is_empty() else e.name+"  •  "+CareerState.event_kind(e)
 		txt(p,"Fortnight %d  |  %s" % [(t-1)%26+1,message],20)
 	var card = panel(body)
 	if CareerState.active_event():
@@ -215,14 +215,15 @@ func show_dashboard():
 	elif CareerState.can_enter():
 		var e = CareerState.event_at(int(CareerState.data.turn))
 		txt(card,e.name,26)
-		txt(card,"128-player draw  •  %d fortnights" % e.duration,20)
+		txt(card,"%d-player field  •  %s" % [e.field,CareerState.event_kind(e)],20)
+		txt(card,CareerState.eligibility(e),18)
 		var actions = VBoxContainer.new()
 		card.add_child(actions)
 		btn(actions,"Enter tournament",func(): CareerState.enter_event(); show_dashboard())
 		btn(actions,"Skip tournament",advance)
 	else:
 		var e = CareerState.event_at(int(CareerState.data.turn))
-		txt(card,"No match scheduled" if e.is_empty() else e.name+" — "+str(CareerState.data.events_done.get(CareerState.event_key(e),"In progress")),24)
+		txt(card,"No match scheduled" if e.is_empty() else e.name+" — "+str(CareerState.data.events_done.get(CareerState.event_key(e),"Not qualified" if int(CareerState.data.turn)==int(e.absolute_start) else "In progress")),24)
 		btn(card,"Advance fortnight",advance)
 	if not CareerState.data.history.is_empty():
 		var h = CareerState.data.history.back()
@@ -244,7 +245,8 @@ func show_schedule():
 		p.add_child(r)
 		var n = txt(r,"%02d–%02d  |  %s" % [item.start,item.start+item.duration-1,item.name],22)
 		n.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		txt(r,("MAJOR" if item.major else "RANKING")+("  •  "+result if not result.is_empty() else ""),18,Color("a7c7b7"))
+		txt(r,CareerState.event_kind(item).to_upper()+"  •  %d players" % item.field+("  •  "+result if not result.is_empty() else ""),18,Color("a7c7b7"))
+		txt(r,CareerState.eligibility(item),16,Color("9fb5b7"))
 		if absolute==int(CareerState.data.turn) and CareerState.can_enter():
 			btn(r,"Enter",func(): CareerState.enter_event(); show_dashboard())
 
