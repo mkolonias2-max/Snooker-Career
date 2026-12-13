@@ -65,6 +65,7 @@ func run_checks():
 	verify_management(s)
 	verify_spectator(s)
 	verify_instant_result(s)
+	verify_creation_controls(s)
 	if failures==0: print("Career checks passed")
 	quit(0 if failures==0 else 1)
 
@@ -371,3 +372,37 @@ func verify_instant_result(s):
 	check(not scene.instant_result() and s.data.history.size()==1,"Cannot reroll completed match")
 	root.remove_child(scene)
 	scene.free()
+
+func verify_creation_controls(s):
+	var ui=load("res://Career.tscn").instantiate()
+	root.add_child(ui)
+	ui.rolled.resize(11)
+	ui.rolled.fill(-1)
+	ui.show_creation()
+	ui.rng.seed=417
+	for i in range(11): ui.roll_skill(i)
+	check(ui.rerolls_left==3 and not ui.rolled.has(-1),"Initial rolls do not consume rerolls")
+	ui.roll_skill(0)
+	ui.roll_skill(0)
+	ui.roll_skill(7)
+	check(ui.rerolls_left==0,"Exactly three shared rerolls")
+	var previous=ui.rolled.duplicate()
+	ui.roll_skill(1)
+	check(ui.rolled==previous and ui.roll_buttons[1].disabled,"No fourth reroll")
+	var old_data=s.data
+	s.data={}
+	var O=preload("res://origins.gd")
+	s.origin_draft=O.new_story("Ready test",17,542)
+	for kind in ["timing","reaction","memory"]:
+		s.origin_draft.mini={"kind":kind,"target":0.55,"wait":2.5,"sequence":[1,2,3,4],"guesses":[]}
+		ui.show_origins()
+		check(ui.mini_mode=="" and ui.mini_started==0 and is_instance_valid(ui.mini_ready_button),"Challenge waits for ready: "+kind)
+		ui._process(10.0)
+		check(ui.mini_mode=="" and ui.mini_started==0,"No timer before ready: "+kind)
+		ui.mini_ready_button.pressed.emit()
+		check(ui.mini_mode==kind and ui.mini_started>0,"Ready starts challenge: "+kind)
+		if kind=="memory": check(ui.mini_hint.text=="1   2   3   4","Memory pattern first appears after ready")
+	s.origin_draft={}
+	s.data=old_data
+	root.remove_child(ui)
+	ui.free()

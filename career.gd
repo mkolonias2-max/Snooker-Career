@@ -3,6 +3,9 @@ extends Control
 var root: VBoxContainer
 var body: VBoxContainer
 var rolled: Array = []
+const MAX_REROLLS=3
+var rerolls_left:int=MAX_REROLLS
+var reroll_counter:Label
 var roll_buttons: Array[Button] = []
 var name_field: LineEdit
 var age_field: LineEdit
@@ -16,6 +19,7 @@ var mini_meter:ProgressBar
 var mini_action:Button
 var mini_hint:Label
 var mini_started:int=0
+var mini_ready_button:Button
 var mini_mode:String=""
 var mini_target:float=0.0
 var mini_wait:float=0.0
@@ -36,6 +40,8 @@ func _ready():
 		show_saves()
 
 func clear_screen(title: String, subtitle: String):
+	mini_started=0
+	mini_ready_button=null
 	mini_mode=""
 	memory_buttons.clear()
 	for child in get_children():
@@ -146,7 +152,8 @@ func show_creation():
 	txt(profile,"Amateur • Q School",18,Color("a7c7b7"))
 	var row = VBoxContainer.new()
 	body.add_child(row)
-	txt(row,"Roll 2d40 + 20 per skill (22–100). One roll per attribute.",19)
+	txt(row,"Roll 2d40 + 20 per skill (22–100). You have three shared rerolls to use on any attributes. Each reroll replaces the old result, even if it is lower.",21)
+	reroll_counter=txt(row,"REROLLS LEFT: %d / %d" % [rerolls_left,MAX_REROLLS],24,Color("e5bd75"))
 	roll_all = btn(row,"Roll remaining",func():
 		for i in range(11):
 			if rolled[i]<0: roll_skill(i)
@@ -162,7 +169,10 @@ func show_creation():
 			p.add_child(r)
 			var n = txt(r,CareerState.SKILL_NAMES[i],18)
 			n.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			n.autowrap_mode=TextServer.AUTOWRAP_WORD_SMART
 			var b = btn(r,"Roll",func(): roll_skill(i))
+			b.custom_minimum_size.x=220
+			b.size_flags_horizontal=Control.SIZE_FILL
 			roll_buttons.append(b)
 	var footer = VBoxContainer.new()
 	body.add_child(footer)
@@ -176,7 +186,10 @@ func show_creation():
 	refresh_rolls()
 
 func roll_skill(index: int):
-	if rolled[index]>=0: return
+	if index<0 or index>=rolled.size(): return
+	if int(rolled[index])>=0:
+		if rerolls_left<=0: return
+		rerolls_left-=1
 	rolled[index] = rng.randi_range(1,40)+rng.randi_range(1,40)+20
 	refresh_rolls()
 
@@ -186,12 +199,13 @@ func refresh_rolls():
 	var count = 0
 	for i in range(11):
 		var value = int(rolled[i])
-		roll_buttons[i].text = "Roll" if value<0 else "%d / 100" % value
-		roll_buttons[i].disabled = value>=0
+		roll_buttons[i].text = "Roll" if value<0 else ("%d / 100\nReroll" % value if rerolls_left>0 else "%d / 100" % value)
+		roll_buttons[i].disabled = value>=0 and rerolls_left<=0
 		if value>=0:
 			total += value
 			count += 1
-	roll_total.text = "%d / 11 rolled   •   Total %d / 1100" % [count,total]
+	reroll_counter.text="REROLLS LEFT: %d / %d" % [rerolls_left,MAX_REROLLS]
+	roll_total.text = "%d / 11 rolled   •   Total %d / 1100   •   %d rerolls left" % [count,total,rerolls_left]
 	roll_all.disabled = count==11
 	create_button.disabled = count!=11 or name_field.text.strip_edges().is_empty() or not valid_start_age()
 
@@ -432,6 +446,7 @@ func show_saves():
 					CareerState.menu_seen=true
 					rolled.resize(11)
 					rolled.fill(-1)
+					rerolls_left=MAX_REROLLS
 					show_creation()
 				)
 		else:
@@ -509,7 +524,7 @@ func show_origin_setup():
 	a.text_changed.connect(func(_v): refresh.call())
 	btn(body,"Back to saves",show_saves)
 
-func show_origins():
+func show_origins(start_challenge:bool=false):
 	tab="Origins"
 	var d:Dictionary=CareerState.origin_draft
 	if CareerState.exists() or d.is_empty(): show_saves(); return
@@ -525,7 +540,7 @@ func show_origins():
 		txt(result,"PREVIOUS EVENT • "+str(h.title),18,Color("a7c7b7"))
 		txt(result,str(h.result),20)
 	if not d.mini.is_empty():
-		show_origin_mini(d)
+		show_origin_mini(d,start_challenge)
 	elif Origins.ready_to_finish(d):
 		var finish=panel(body)
 		txt(finish,"YOUR STORY SO FAR",26,Color("a7e4ba"))
@@ -549,9 +564,14 @@ func show_origins():
 		for k in Origins.TRAITS: txt(traits,"%s: %d" % [k.capitalize(),int(d.traits[k])],18)
 	btn(body,"Save and return to saves",show_saves)
 
-func show_origin_mini(d:Dictionary):
-	var p=panel(body)
+func show_origin_mini(d:Dictionary,start_challenge:bool=false):
 	var kind:String=d.mini.kind
+	# Previously entered memory digits are resumed without exposing the pattern again.
+	var resuming_memory=kind=="memory" and not d.mini.guesses.is_empty()
+	if not start_challenge and not resuming_memory:
+		show_mini_ready(kind)
+		return
+	var p=panel(body)
 	mini_started=Time.get_ticks_msec()
 	if kind=="timing":
 		txt(p,"CUE TIMING",27,Color("d9f4e3"))
@@ -757,3 +777,40 @@ func attribute_row(parent:Control,index:int,value:int):
 	bar.show_percentage=false
 	bar.custom_minimum_size.y=26
 	parent.add_child(bar)
+
+func show_mini_ready(kind:String):
+	var titles={"timing":"Cue timing","reaction":"Reaction test","memory":"Pattern memory"}
+	var instructions={"timing":"A meter will move back and forth. Tap Strike as close to the target percentage as possible.","reaction":"Wait for GO, then tap quickly. Tapping early counts as a false start.","memory":"Four numbers will appear briefly. Memorise them, then enter them in the same order."}
+	var heading=str(titles.get(kind,"Mini-game"))
+	var directions=str(instructions.get(kind,"Start when you are ready."))
+	var placeholder=panel(body)
+	txt(placeholder,"UPCOMING MINI-GAME",20,Color("e5bd75"))
+	txt(placeholder,heading,28)
+	txt(placeholder,"The challenge is paused until you are ready.",20)
+	var overlay=Control.new()
+	add_child(overlay)
+	overlay.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	overlay.mouse_filter=Control.MOUSE_FILTER_STOP
+	var dim=ColorRect.new()
+	dim.color=Color("000000b8")
+	overlay.add_child(dim)
+	dim.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	dim.mouse_filter=Control.MOUSE_FILTER_STOP
+	var center=CenterContainer.new()
+	overlay.add_child(center)
+	center.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	center.mouse_filter=Control.MOUSE_FILTER_STOP
+	var dialog=PanelContainer.new()
+	dialog.custom_minimum_size.x=610
+	dialog.add_theme_stylebox_override("panel",skin(Color("172d2c"),Color("e5bd75"),22,24))
+	center.add_child(dialog)
+	var contents=VBoxContainer.new()
+	contents.add_theme_constant_override("separation",18)
+	dialog.add_child(contents)
+	txt(contents,"READY FOR A MINI-GAME?",26,Color("e5bd75"))
+	txt(contents,heading,32)
+	txt(contents,directions,22)
+	txt(contents,"Nothing starts until you tap the button below.",20,Color("b8c9c4"))
+	mini_ready_button=btn(contents,"I'm ready — start",func(): show_origins(true))
+	mini_ready_button.custom_minimum_size.y=100
+	btn(contents,"Not now — save and exit",show_saves)
