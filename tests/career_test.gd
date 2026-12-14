@@ -103,7 +103,7 @@ func verify_resumed_match(s):
 	match_scene.update_camera()
 	check(match_scene.arena.camera.projection==Camera3D.PROJECTION_ORTHOGONAL,"Overhead camera optional")
 	check(match_scene.snooker_label.text.contains("2 SNOOKERS"),"New scoreboard active in old saved match")
-	check(s.data.match_snapshot.get("engine_revision","")=="15","Resumed checkpoint uses new engine revision")
+	check(s.data.match_snapshot.get("engine_revision","")==match_scene.ENGINE_REVISION,"Resumed checkpoint uses new engine revision")
 	# The actual resumed match must play a non-potting snooker attempt.
 	match_scene.next_shot()
 	check(match_scene.chasing_snookers,"Trailing striker enters snooker mode")
@@ -364,19 +364,49 @@ func verify_instant_result(s):
 	root.add_child(scene)
 	check(scene.career_match and scene.target_frames==18,"World final opens as career best of 35")
 	check(scene.format_label.text=="BEST OF 35   •   FIRST TO 18","Dedicated match format scoreboard")
-	scene.frames=[13,8]
-	scene.between_frames=true
+	scene.frames=[17,17]
+	prepare_instant_black(scene)
 	scene.high_break=[104,72]
 	scene.metrics_for(0)["centuries"]=1
 	scene.metrics_for(0)["highest"]=104
 	check(scene.instant_result(),"In-match instant result callable")
+	check(scene.fast_mode==2 and not scene.match_over,"Instant match queues real strokes")
+	drain_instant_sim(scene)
+	check(int(scene.metrics_for(0).get("shots",0))+int(scene.metrics_for(1).get("shots",0))>0,"Instant result resolves actual shots")
+	check(int(scene.metrics_for(0).get("frames_measured",0))==1,"Actual deciding frame measured")
 	check(scene.match_over and int(scene.frames[0])>=13 and int(scene.frames[1])>=8 and maxi(int(scene.frames[0]),int(scene.frames[1]))==18,"World final finishes from actual frame count")
 	check(s.data.history.size()==1 and int(s.data.wins)+int(s.data.losses)==1,"Career match committed once")
-	check(int(s.player(0).stats.centuries)==1 and int(s.player(0).stats.highest)==104,"Played break statistics retained")
+	check(int(s.player(0).stats.centuries)>=1 and int(s.player(0).stats.highest)>=104,"Played break statistics retained")
 	check(s.data.match_snapshot.is_empty() and not s.active_event(),"Completed instant result clears checkpoint")
 	check(not scene.instant_result() and s.data.history.size()==1,"Cannot reroll completed match")
+	var lifetime:Dictionary=s.shot_stats_for(0,3,event)
+	check(int(lifetime.get("frames_measured",0))==1 and int(lifetime.get("wins",0))+int(lifetime.get("losses",0))==1,"Lifetime totals persist once")
+	check(not scene.stats_panel.visible,"Statistics initially hidden")
+	scene.toggle_statistics(0,3)
+	check(scene.stats_panel.visible and scene.stats_heading.text.contains("Lifetime"),"Lifetime statistics opens")
+	scene.toggle_statistics(0,3)
+	check(not scene.stats_panel.visible,"Same button hides statistics")
 	root.remove_child(scene)
 	scene.free()
+
+# A genuine, seeded final-black position: finish through the real planner,
+# collision engine and referee without needing to replay 34 complete frames.
+func prepare_instant_black(m):
+	m.begin_frame()
+	for i in range(1,m.sim.balls.size()): m.sim.balls[i].live=i==6
+	m.sim.balls[0].p=Vector2(-0.15,0.05)
+	m.sim.balls[6].p=Vector2(0,0.48)
+	m.phase=7
+	m.active=0
+	m.scores=[51,48]
+	m.shot_count=1
+	m.sim.rng.seed=10
+
+func drain_instant_sim(m):
+	var deadline:int=Time.get_ticks_msec()+15000
+	while m.fast_mode!=0 and Time.get_ticks_msec()<deadline:
+		m.process_fast_sim()
+	check(m.fast_mode==0,"Instant physics simulation finishes within bounded test time")
 
 func verify_creation_controls(s):
 	var ui=load("res://Career.tscn").instantiate()
