@@ -369,6 +369,10 @@ func award(id: int,round_index: int,event: Dictionary):
 func complete_match(won: bool, our_frames: int, their_frames: int, high_break: int,details:Dictionary={}):
 	if not active_event() or opponent_id()<0 or not can_play(): return
 	var e: Dictionary = data.event
+	if event_kind(e.info) in ["Qualification","Amateur"]:
+		var other:int=opponent_id()
+		record_shot_stats(0,e.info,details.get("0",{}),our_frames,their_frames)
+		record_shot_stats(other,e.info,details.get(str(other),{}),their_frames,our_frames)
 	if event_kind(e.info)=="Qualification":
 		complete_q_school(won,our_frames,their_frames,high_break)
 		return
@@ -812,6 +816,41 @@ func effective_skills(id:int)->Array:
 func competitive_rating(id:int)->float:
 	return average(id)
 
+const SHOT_STAT_KEYS=["shots","attempts","pots","long_attempts","long_pots","balls_potted","safety_attempts","safeties","escape_attempts","escapes","snookers_laid","fouls","foul_points","breaks","break_points","fifties","centuries","maximums","frames_measured","frames_won","frames_lost","wins","losses"]
+
+func merge_shot_stats(a:Dictionary,b:Dictionary)->Dictionary:
+	var result:Dictionary={}
+	for k in SHOT_STAT_KEYS: result[k]=int(a.get(k,0))+int(b.get(k,0))
+	result["highest"]=maxi(int(a.get("highest",0)),int(b.get("highest",0)))
+	return result
+
+func shot_event_key(e:Dictionary)->String:
+	return "%d:%s:%s" % [season(),str(e.get("absolute_start",e.get("start",0))),str(e.get("name",""))]
+
+func shot_stats_for(id:int,scope:int,e:Dictionary)->Dictionary:
+	var all:Dictionary=data.get("shot_statistics",{})
+	var bucket:Dictionary=all.get(str(id),{})
+	if scope==1: return bucket.get("events",{}).get(shot_event_key(e),{}).duplicate(true)
+	if scope==2: return bucket.get("seasons",{}).get(str(season()),{}).duplicate(true)
+	return bucket.get("lifetime",{}).duplicate(true)
+
+func record_shot_stats(id:int,e:Dictionary,raw:Dictionary,fw:int,fl:int):
+	var delta=raw.duplicate(true)
+	delta["frames_won"]=fw
+	delta["frames_lost"]=fl
+	delta["wins"]=1 if fw>fl else 0
+	delta["losses"]=1 if fw<fl else 0
+	if not data.has("shot_statistics"): data["shot_statistics"]={}
+	var all:Dictionary=data.shot_statistics
+	var k=str(id)
+	if not all.has(k): all[k]={"events":{},"seasons":{},"lifetime":{}}
+	var bucket:Dictionary=all[k]
+	var ek=shot_event_key(e)
+	var sk=str(season())
+	bucket.events[ek]=merge_shot_stats(bucket.events.get(ek,{}),delta)
+	bucket.seasons[sk]=merge_shot_stats(bucket.seasons.get(sk,{}),delta)
+	bucket.lifetime=merge_shot_stats(bucket.lifetime,delta)
+
 func record_result(a:int,b:int,fa:int,fb:int,event:Dictionary,round_index:int,details:Dictionary={},high:int=0):
 	if a<0 or b<0: return
 	for id in [a,b]:
@@ -833,6 +872,7 @@ func record_result(a:int,b:int,fa:int,fb:int,event:Dictionary,round_index:int,de
 		var rk=world_rank(id) if id==0 else 0
 		if rk>0 and rk<9999 and (int(p.stats.best_rank)==0 or rk<int(p.stats.best_rank)): p.stats.best_rank=rk
 		var ds:Dictionary=details.get(str(id),{})
+		record_shot_stats(id,event,ds,fwin,flost)
 		for stat in ["centuries","maximums","pots","attempts","long_pots","long_attempts","safeties","safety_attempts"]:
 			p.stats[stat]=int(p.stats[stat])+int(ds.get(stat,0))
 		p.stats.highest=maxi(int(p.stats.highest),int(ds.get("highest",high if id==a else 0)))
