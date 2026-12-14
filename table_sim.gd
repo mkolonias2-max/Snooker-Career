@@ -14,6 +14,7 @@ var balls: Array[Dictionary] = []
 var sunk: Array[int] = []
 var first_hit = -1
 var spin = 0.0
+var side_spin=0.0
 var moving = false
 var prior_positions: Array[Vector2] = []
 var rng = RandomNumberGenerator.new()
@@ -33,16 +34,19 @@ func rack():
 			add_ball(1,Vector2(0.965+row*R*1.76,(col-row*0.5)*R*2.02))
 	sunk.clear()
 	first_hit = -1
+	spin=0.0
+	side_spin=0.0
 	moving = false
 
 func add_ball(value: int, p: Vector2):
 	balls.append({"value":value,"p":p,"v":Vector2.ZERO,"live":true})
 
-func strike(direction: Vector2, speed: float, effect: float):
+func strike(direction: Vector2, speed: float, effect: float, english:float=0.0):
 	if moving or not balls[0].live: return
 	first_hit = -1
 	sunk.clear()
-	spin = effect
+	spin = clampf(effect,-1.0,1.0)
+	side_spin=clampf(english,-1.0,1.0)
 	balls[0].v = direction.normalized()*speed
 	moving = true
 
@@ -65,10 +69,16 @@ func step():
 		if not b.live: continue
 		if abs(p.x) > L-R:
 			b.p.x = sign(p.x)*(L-R)
+			var incoming:Vector2=b.v
 			b.v.x *= -0.78
+			if b.value==0 and absf(side_spin)>0.0001:
+				b.v=english_rebound(incoming,b.v,Vector2(sign(p.x),0.0))
 		if abs(p.y) > W-R:
 			b.p.y = sign(p.y)*(W-R)
+			var incoming:Vector2=b.v
 			b.v.y *= -0.78
+			if b.value==0 and absf(side_spin)>0.0001:
+				b.v=english_rebound(incoming,b.v,Vector2(0.0,sign(p.y)))
 	for i in range(balls.size()):
 		var a = balls[i]
 		if not a.live: continue
@@ -111,6 +121,9 @@ func step():
 			break
 	if not moving:
 		for b in balls: b.v = Vector2.ZERO
+		side_spin=0.0
+	else:
+		side_spin=move_toward(side_spin,0.0,0.12*DT)
 
 func reds() -> int:
 	var count = 0
@@ -644,3 +657,13 @@ func plan(legal:Array[int],skills:Array,safety_only:bool=false,must_attack:bool=
 			if hit>0 and abs(rebound.x)<L-R and clear_path(cue,rebound,0,i) and clear_path(rebound,p,0,i):
 				return {"i":i,"dir":dir.rotated(rng.randfn(0,0.0008*(21-float(skills[7])))),"speed":minf(4.0,sqrt(2.0*DRAG*(hit+rebound.distance_to(p)/0.61+0.5))),"spin":0.0,"pot":false}
 	return {"i":legal[0],"dir":(Vector2(balls[legal[0]].p)-cue).normalized(),"speed":2.1,"spin":0.0,"pot":false}
+
+# Side spin changes tangential velocity at a cushion; spin is dissipated
+# by cloth and cushion contact. Existing centre-ball/AI shots use zero English.
+func english_rebound(incoming:Vector2,rebound:Vector2,outward:Vector2)->Vector2:
+	var impact=maxf(0.0,incoming.dot(outward))
+	if impact<=0.0: return rebound
+	var tangential=outward.rotated(PI*0.5)
+	var adjusted=rebound+tangential*side_spin*impact*0.26
+	side_spin*=0.64
+	return adjusted.limit_length(incoming.length())

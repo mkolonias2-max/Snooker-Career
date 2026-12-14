@@ -4,6 +4,7 @@ const Sim = preload("res://table_sim.gd")
 const ENGINE_REVISION = "15"
 const Referee=preload("res://referee.gd")
 const Arena=preload("res://arena.gd")
+const SpinPicker=preload("res://spin_picker.gd")
 const Instant=preload("res://instant_result.gd")
 const NAMES = ["Break Builder","Grinder","Long-Pot Ambusher","Technician","Escape Artist","Young Chaos Prodigy"]
 const SKILLS = [
@@ -38,7 +39,9 @@ var instant_button:Button
 var manual_button:Button
 var manual_panel:PanelContainer
 var manual_power:HSlider
-var manual_spin:HSlider
+var manual_spin_picker:Control
+var manual_spin_panel:PanelContainer
+var manual_spin_text:Label
 var manual_target:OptionButton
 var manual_strike_button:Button
 var manual_hint:Label
@@ -759,14 +762,35 @@ func make_manual_controls(base:Control):
 	manual_power.value=2.2
 	manual_power.custom_minimum_size=Vector2(185,42)
 	row.add_child(manual_power)
-	label(row,"Spin",18)
-	manual_spin=HSlider.new()
-	manual_spin.min_value=-1.0
-	manual_spin.max_value=1.0
-	manual_spin.step=0.05
-	manual_spin.value=0.0
-	manual_spin.custom_minimum_size=Vector2(150,42)
-	row.add_child(manual_spin)
+	# The strike point on the cue ball replaces the one-axis spin slider.
+	manual_spin_panel=PanelContainer.new()
+	base.add_child(manual_spin_panel)
+	manual_spin_panel.set_anchors_and_offsets_preset(Control.PRESET_CENTER_RIGHT)
+	manual_spin_panel.offset_left=-186
+	manual_spin_panel.offset_right=-12
+	manual_spin_panel.offset_top=-112
+	manual_spin_panel.offset_bottom=112
+	var spin_style=StyleBoxFlat.new()
+	spin_style.bg_color=Color("122d27e8")
+	spin_style.set_corner_radius_all(10)
+	spin_style.set_content_margin_all(6)
+	manual_spin_panel.add_theme_stylebox_override("panel",spin_style)
+	var spin_col=VBoxContainer.new()
+	spin_col.add_theme_constant_override("separation",1)
+	manual_spin_panel.add_child(spin_col)
+	var spin_title=label(spin_col,"CUE BALL SPIN",18)
+	spin_title.horizontal_alignment=HORIZONTAL_ALIGNMENT_CENTER
+	manual_spin_picker=SpinPicker.new()
+	manual_spin_picker.custom_minimum_size=Vector2(144,144)
+	manual_spin_picker.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+	spin_col.add_child(manual_spin_picker)
+	manual_spin_text=label(spin_col,"Centre",17)
+	manual_spin_text.horizontal_alignment=HORIZONTAL_ALIGNMENT_CENTER
+	manual_spin_picker.spin_changed.connect(update_spin_caption)
+	var reset=button(spin_col,"Centre",func(): manual_spin_picker.set_spin(Vector2.ZERO))
+	reset.custom_minimum_size=Vector2(0,34)
+	reset.add_theme_font_size_override("font_size",17)
+	manual_spin_panel.hide()
 	button(row,"Aim −",func(): manual_direction=manual_direction.rotated(-0.006); update_aim_guide())
 	button(row,"Aim +",func(): manual_direction=manual_direction.rotated(0.006); update_aim_guide())
 	manual_strike_button=button(row,"Strike",manual_strike)
@@ -792,6 +816,7 @@ func refresh_manual_controls():
 	if not is_instance_valid(manual_panel): return
 	var ready=manual_enabled and not watch_match and not match_over and not between_frames and not shot_in_progress and active==0
 	manual_panel.visible=ready
+	manual_spin_panel.visible=ready
 	if not ready:
 		if is_instance_valid(manual_guide): manual_guide.hide()
 		return
@@ -887,12 +912,22 @@ func manual_strike()->bool:
 	force_safety=false
 	var aim=manual_direction.rotated(sim.rng.randfn(0.0,0.0007*(21.0-float(skills[4]))))
 	var pace=float(manual_power.value)*clampf(1.0+sim.rng.randfn(0.0,0.002*(21.0-float(skills[2]))),0.9,1.1)
-	var spin=clampf(float(manual_spin.value)+sim.rng.randfn(0.0,0.007*(21.0-float(skills[5]))),-1.0,1.0)
+	var chosen:Vector2=manual_spin_picker.selected_spin
+	var error=0.007*(21.0-float(skills[5]))
+	var applied=(chosen+Vector2(sim.rng.randfn(0.0,error),sim.rng.randfn(0.0,error))).limit_length(1.0) if chosen.length_squared()>0.000001 else Vector2.ZERO
 	say("%s plays a manual shot on %s." % [who(0),BALL_NAMES[nominated]])
 	arena.show_stroke(sim.balls[0].p,aim,speed)
-	sim.strike(aim,pace,spin)
+	sim.strike(aim,pace,applied.y,applied.x)
+	manual_spin_picker.set_spin(Vector2.ZERO)
 	shot_in_progress=true
 	shot_count+=1
 	if timed_frame: frame_seconds+=10.0 if frame_seconds<300 else 7.0
 	update_score()
 	return true
+
+func update_spin_caption(value:Vector2):
+	if not is_instance_valid(manual_spin_text): return
+	var parts:Array[String]=[]
+	if absf(value.y)>=0.05: parts.append(("Top" if value.y>0.0 else "Screw")+" %d%%" % roundi(absf(value.y)*100.0))
+	if absf(value.x)>=0.05: parts.append(("R" if value.x>0.0 else "L")+" %d%%" % roundi(absf(value.x)*100.0))
+	manual_spin_text.text="Centre" if parts.is_empty() else " · ".join(parts)

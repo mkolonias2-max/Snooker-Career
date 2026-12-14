@@ -69,6 +69,7 @@ func run_checks():
 	await verify_fixed_dashboard(s)
 	verify_amateur_life(s)
 	verify_manual_play(s)
+	verify_two_axis_spin()
 	if failures==0: print("Career checks passed")
 	quit(0 if failures==0 else 1)
 
@@ -513,7 +514,46 @@ func verify_manual_play(s):
 	scene.toggle_manual()
 	check(scene.manual_enabled and scene.manual_panel.visible and scene.active==0,"Manual play enabled for human visit")
 	scene.manual_direction=Vector2.RIGHT
+	scene.manual_spin_picker.set_spin(Vector2(0.5,-0.5))
 	check(scene.manual_strike() and scene.shot_in_progress and scene.sim.moving and scene.shot_count==1,"Human strike uses real table physics")
+	check(scene.sim.side_spin>0.2 and scene.sim.spin< -0.2,"Manual diagonal strike sends both spin components to physics")
+	check(scene.manual_spin_picker.selected_spin==Vector2.ZERO,"Cue ball selector resets after shot")
 	check(not scene.manual_strike(),"Cannot shoot twice during motion")
 	root.remove_child(scene)
 	scene.free()
+
+func verify_two_axis_spin():
+	var Picker=preload("res://spin_picker.gd")
+	var picker=Picker.new()
+	root.add_child(picker)
+	picker.size=Vector2(144,144)
+	var c=picker.size*0.5
+	picker.select_point(c)
+	check(picker.selected_spin.is_zero_approx(),"Centre tap selects no spin")
+	picker.select_point(c+Vector2(24,-24))
+	check(picker.selected_spin.x>0.0 and picker.selected_spin.y>0.0,"Upper right combines follow and right English")
+	picker.select_point(c+Vector2(-200,200))
+	check(picker.selected_spin.x<0.0 and picker.selected_spin.y<0.0 and is_equal_approx(picker.selected_spin.length(),1.0),"Diagonal contact constrained to reachable radius")
+	root.remove_child(picker)
+	picker.free()
+	var Sim=preload("res://table_sim.gd")
+	var velocities:Array=[]
+	for english in [-1.0,0.0,1.0]:
+		var table=Sim.new()
+		table.add_ball(0,Vector2(Sim.L-Sim.R-0.002,0.45))
+		table.strike(Vector2.RIGHT,1.5,0.0,english)
+		table.step()
+		velocities.append(table.balls[0].v)
+		check(float(table.balls[0].v.x)<0.0,"Cushion reflects cue ball")
+	check(float(velocities[0].y)< -0.1 and is_zero_approx(float(velocities[1].y)) and float(velocities[2].y)>0.1,"Opposite side spin changes rebound in opposite directions; centre unchanged")
+	var follow=Sim.new()
+	var screw=Sim.new()
+	for table in [follow,screw]:
+		table.add_ball(0,Vector2(-0.06,0.0))
+		table.add_ball(1,Vector2(0.0,0.0))
+	follow.strike(Vector2.RIGHT,2.0,0.9,0.0)
+	screw.strike(Vector2.RIGHT,2.0,-0.9,0.0)
+	for i in range(5):
+		follow.step()
+		screw.step()
+	check(float(follow.balls[0].v.x)>0.0 and float(screw.balls[0].v.x)<0.0,"Follow and screw continue working independently")
