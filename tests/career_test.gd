@@ -70,6 +70,7 @@ func run_checks():
 	verify_amateur_life(s)
 	verify_manual_play(s)
 	verify_two_axis_spin()
+	await verify_touch_menus(s)
 	if failures==0: print("Career checks passed")
 	quit(0 if failures==0 else 1)
 
@@ -557,3 +558,37 @@ func verify_two_axis_spin():
 		follow.step()
 		screw.step()
 	check(float(follow.balls[0].v.x)>0.0 and float(screw.balls[0].v.x)<0.0,"Follow and screw continue working independently")
+
+func verify_touch_menus(s):
+	s.create_player("Touch menu test",[60,60,60,60,60,60,60,60,60,60,60])
+	var ui=load("res://Career.tscn").instantiate()
+	root.add_child(ui)
+	ui.set_anchors_and_offsets_preset(Control.PRESET_TOP_LEFT)
+	ui.position=Vector2.ZERO
+	ui.size=Vector2(720,1280)
+	ui.show_management()
+	await process_frame
+	await process_frame
+	check(ui.menu_scroll is ScrollContainer and ui.menu_scroll.scroll_deadzone==14,"Office enables touch scrolling with gesture deadzone")
+	check(ui.body.mouse_filter==Control.MOUSE_FILTER_PASS,"Scroll body passes gestures")
+	check(not contains_label(ui.body,"RECENT TRANSACTIONS"),"Office omits recent transactions")
+	var button_found=false
+	for card in ui.body.get_children():
+		for node in card.get_children():
+			for item in node.get_children():
+				if item is Button:
+					button_found=true
+					check(item.mouse_filter==Control.MOUSE_FILTER_PASS,"Nested menu button passes drag gestures")
+	check(button_found,"Office contains interactive controls")
+	var scroll=ui.menu_scroll
+	check(scroll.get_v_scroll_bar().max_value>scroll.get_v_scroll_bar().page,"Office content is scrollable")
+	ui.show_dashboard()
+	check(ui.menu_scroll==null and is_instance_valid(ui.dashboard_canvas),"Dashboard stays fixed")
+	root.remove_child(ui)
+	ui.free()
+
+func contains_label(node:Node,value:String)->bool:
+	if node is Label and node.text==value: return true
+	for child in node.get_children():
+		if contains_label(child,value): return true
+	return false

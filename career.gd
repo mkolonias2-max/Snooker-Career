@@ -3,6 +3,8 @@ extends Control
 var root: VBoxContainer
 var body: VBoxContainer
 var dashboard_canvas:Control
+var menu_scroll:ScrollContainer
+var menu_dragging=false
 var rolled: Array = []
 const MAX_REROLLS=3
 var rerolls_left:int=MAX_REROLLS
@@ -43,6 +45,8 @@ func _ready():
 
 func clear_screen(title: String, subtitle: String):
 	dashboard_canvas=null
+	menu_scroll=null
+	menu_dragging=false
 	mini_started=0
 	mini_ready_button=null
 	mini_mode=""
@@ -100,10 +104,18 @@ func clear_screen(title: String, subtitle: String):
 	body.size_flags_vertical=Control.SIZE_EXPAND_FILL
 	body.add_theme_constant_override("separation",18)
 	var scroll = ScrollContainer.new()
+	scroll.name="TouchMenuScroll"
 	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	scroll.scroll_deadzone=14
+	scroll.scroll_started.connect(func(): menu_dragging=true)
+	scroll.scroll_ended.connect(func(): menu_dragging=false)
 	root.add_child(scroll)
 	scroll.add_child(body)
+	menu_scroll=scroll
+	body.mouse_filter=Control.MOUSE_FILTER_PASS
+	# Nested cards, labels and buttons must not swallow a swipe before it reaches the scroll container.
+	body.child_entered_tree.connect(configure_scroll_child)
 
 func txt(parent: Control, value: String, size: int = 20, color: Color = Color("e2e9e9")) -> Label:
 	var n = Label.new()
@@ -122,7 +134,9 @@ func btn(parent: Control, title: String, callback: Callable) -> Button:
 	n.add_theme_font_size_override("font_size",30)
 	n.autowrap_mode=TextServer.AUTOWRAP_WORD_SMART
 	n.size_flags_horizontal=Control.SIZE_EXPAND_FILL
-	n.pressed.connect(callback)
+	n.pressed.connect(func():
+		if not menu_dragging: callback.call()
+	)
 	parent.add_child(n)
 	return n
 
@@ -237,6 +251,8 @@ func subtitle() -> String:
 # portrait area. Its native labels and buttons are not children of auto-sizing
 # containers, so font metrics cannot force sections below the viewport.
 func show_dashboard():
+	menu_scroll=null
+	menu_dragging=false
 	tab="Dashboard"
 	mini_mode=""
 	mini_started=0
@@ -781,11 +797,6 @@ func show_management():
 	select_management(p,"Practice partner",["None","Regular partner — £55/fortnight"],"partner")
 	select_management(p,"Agent — commission on prizes",["Self-managed — 0%","Independent — 8%","Elite — 15%"],"agent")
 	select_management(p,"Equipment upgrade — £350 per level",["Standard cue","Professional cue","Premium equipment"],"equipment")
-	var entries=panel(body)
-	txt(entries,"RECENT TRANSACTIONS",22,Color("a7c7b7"))
-	for i in range(f.entries.size()-1,maxi(-1,f.entries.size()-31),-1):
-		var tx=f.entries[i]
-		txt(entries,"%s — %s£%d" % [tx.reason,"+" if int(tx.amount)>=0 else "-",absi(int(tx.amount))],18)
 
 func show_tour_profile(id:int):
 	tab="Rankings"
@@ -1022,3 +1033,12 @@ func show_luxuries():
 			dialog.popup_centered()
 		)
 		purchase.disabled=owned or int(CareerState.data.finance.cash)<int(item.price)
+
+func configure_scroll_child(node:Node):
+	if not node is Control: return
+	# Editable inputs retain their own selection and keyboard handling.
+	if node is LineEdit or node is TextEdit or node is Slider: return
+	node.mouse_filter=Control.MOUSE_FILTER_PASS
+	if not node.child_entered_tree.is_connected(configure_scroll_child):
+		node.child_entered_tree.connect(configure_scroll_child)
+	for child in node.get_children(): configure_scroll_child(child)
