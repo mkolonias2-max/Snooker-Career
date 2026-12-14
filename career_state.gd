@@ -816,7 +816,7 @@ func effective_skills(id:int)->Array:
 func competitive_rating(id:int)->float:
 	return average(id)
 
-const SHOT_STAT_KEYS=["shots","attempts","pots","long_attempts","long_pots","balls_potted","safety_attempts","safeties","escape_attempts","escapes","snookers_laid","fouls","foul_points","breaks","break_points","fifties","centuries","maximums","frames_measured","frames_won","frames_lost","wins","losses"]
+const SHOT_STAT_KEYS=["shots","model_shots","attempts","pots","long_attempts","long_pots","balls_potted","safety_attempts","safeties","escape_attempts","escapes","snookers_laid","fouls","foul_points","breaks","break_points","fifties","centuries","maximums","frames_measured","frames_won","frames_lost","wins","losses"]
 
 func merge_shot_stats(a:Dictionary,b:Dictionary)->Dictionary:
 	var result:Dictionary={}
