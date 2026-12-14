@@ -65,6 +65,7 @@ func run_checks():
 	verify_management(s)
 	verify_spectator(s)
 	verify_instant_result(s)
+	verify_fast_full_match(s)
 	verify_creation_controls(s)
 	await verify_fixed_dashboard(s)
 	verify_amateur_life(s)
@@ -389,8 +390,7 @@ func verify_instant_result(s):
 	root.remove_child(scene)
 	scene.free()
 
-# A genuine, seeded final-black position: finish through the real planner,
-# collision engine and referee without needing to replay 34 complete frames.
+# Seeded final-black position: preserve the live score and finish through individual shot outcomes.
 func prepare_instant_black(m):
 	m.begin_frame()
 	for i in range(1,m.sim.balls.size()): m.sim.balls[i].live=i==6
@@ -406,7 +406,34 @@ func drain_instant_sim(m):
 	var deadline:int=Time.get_ticks_msec()+15000
 	while m.fast_mode!=0 and Time.get_ticks_msec()<deadline:
 		m.process_fast_sim()
-	check(m.fast_mode==0,"Instant physics simulation finishes within bounded test time")
+	check(m.fast_mode==0,"Instant shot simulation finishes within bounded test time")
+
+func verify_fast_full_match(s):
+	s.match_requested=false
+	s.watch_request={}
+	var scene=load("res://Main.tscn").instantiate()
+	root.add_child(scene)
+	scene.target_frames=18
+	scene.sim.rng.seed=1234
+	var started:int=Time.get_ticks_msec()
+	check(scene.instant_result(),"Full best-of-35 instant match starts")
+	drain_instant_sim(scene)
+	var elapsed:int=Time.get_ticks_msec()-started
+	print("Fast shot model best-of-35: %d ms" % elapsed)
+	check(elapsed<5000,"Full long match finishes within five seconds on build runner")
+	check(scene.match_over and maxi(int(scene.frames[0]),int(scene.frames[1]))==18,"Full match reaches correct winning target")
+	var shots:int=0
+	for side in range(2):
+		var d:Dictionary=scene.metrics_for(side)
+		shots+=int(d.get("shots",0))
+		check(int(d.get("model_shots",0))==int(d.get("shots",0)),"All instant shots individually counted")
+		check(int(d.get("pots",0))<=int(d.get("attempts",0)),"Pot accuracy denominator valid")
+		check(int(d.get("safeties",0))<=int(d.get("safety_attempts",0)),"Safety denominator valid")
+		check(int(d.get("escapes",0))<=int(d.get("escape_attempts",0)),"Escape denominator valid")
+		check(int(d.get("frames_measured",0))==int(scene.frames[0])+int(scene.frames[1]),"Every simulated frame records shot data")
+	check(shots>100,"Full match generates substantial shot data")
+	root.remove_child(scene)
+	scene.free()
 
 func verify_creation_controls(s):
 	var ui=load("res://Career.tscn").instantiate()
