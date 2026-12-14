@@ -35,6 +35,16 @@ var shot_button: Button
 var safety_button: Button
 var camera_button: Button
 var instant_button:Button
+var manual_button:Button
+var manual_panel:PanelContainer
+var manual_power:HSlider
+var manual_spin:HSlider
+var manual_target:OptionButton
+var manual_strike_button:Button
+var manual_hint:Label
+var manual_guide:MeshInstance3D
+var manual_enabled=false
+var manual_direction=Vector2.RIGHT
 var instant_pending=false
 var instant_finished=false
 var active = 0
@@ -222,6 +232,8 @@ func make_ui():
 	speed_select.item_selected.connect(func(i): speed = float([1,2,4,8,16,32][i]))
 	camera_button = button(controls,"Broadcast",update_camera)
 	instant_button=button(controls,"Instant Result",request_instant_result)
+	if not watch_match: manual_button=button(controls,"Manual",toggle_manual)
+	make_manual_controls(base)
 	skill_label = label(col,"",15)
 	skill_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 
@@ -236,6 +248,7 @@ func start_match():
 	frames = [0,0]
 	high_break = [0,0]
 	match_metrics={}
+	manual_enabled=false
 	instant_pending=false
 	instant_finished=false
 	match_over = false
@@ -309,6 +322,10 @@ func update_score():
 	if watch_match: safety_button.disabled=true
 	if timed_frame: status_label.text+="  •  %d s remaining" % maxi(0,600-int(frame_seconds))
 	if target_frames>=10: status_label.text+="  •  Session %d" % (int((frames[0]+frames[1])/8)+1)
+	if is_instance_valid(manual_button):
+		manual_button.disabled=match_over or shot_in_progress or instant_pending
+		manual_button.text="Auto mode" if manual_enabled else "Manual"
+	refresh_manual_controls()
 	instant_button.disabled=match_over or instant_pending
 	instant_button.text="Finishing shot…" if instant_pending else "Instant Result"
 	if instant_finished:
@@ -318,12 +335,15 @@ func update_score():
 
 func toggle_auto():
 	if match_over: return
+	if manual_enabled:
+		manual_enabled=false
+		refresh_manual_controls()
 	automatic = not automatic
 	mode_button.text = "Pause" if automatic else "Play"
 	if automatic and not shot_in_progress: delay = 0.0
 
 func choose_safety():
-	if watch_match or active!=0 or shot_in_progress or between_frames or match_over: return
+	if watch_match or active!=0 or shot_in_progress or between_frames or match_over or manual_enabled: return
 	force_safety = true
 	next_shot()
 
@@ -332,6 +352,9 @@ func next_shot():
 	if between_frames:
 		begin_frame()
 		checkpoint()
+		return
+	if manual_enabled and active==0:
+		refresh_manual_controls()
 		return
 	var legal: Array[int] = []
 	for i in range(1,sim.balls.size()):
@@ -407,7 +430,7 @@ func _process(delta):
 				if not match_over: instant_result()
 			else: checkpoint()
 			delay = 0.65
-	elif automatic and not match_over:
+	elif (automatic or (manual_enabled and active==1 and not between_frames)) and not match_over:
 		delay -= delta*minf(speed,8.0)
 		if delay<=0.0:
 			next_shot()
@@ -708,5 +731,168 @@ func instant_result()->bool:
 	instant_finished=true
 	say("Instant Result from %d–%d • %d unfinished frame(s) simulated." % [previous[0],previous[1],frames[0]+frames[1]-previous[0]-previous[1]])
 	complete_result(0 if frames[0]>=target_frames else 1)
+	update_score()
+	return true
+
+func make_manual_controls(base:Control):
+	manual_panel=PanelContainer.new()
+	base.add_child(manual_panel)
+	manual_panel.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_WIDE)
+	manual_panel.offset_top=-237
+	manual_panel.offset_bottom=-123
+	var style=StyleBoxFlat.new()
+	style.bg_color=Color("122d27f2")
+	manual_panel.add_theme_stylebox_override("panel",style)
+	var col=VBoxContainer.new()
+	manual_panel.add_child(col)
+	manual_hint=label(col,"Tap the table to aim • choose ball, pace and spin",20)
+	manual_hint.horizontal_alignment=HORIZONTAL_ALIGNMENT_CENTER
+	var row=HBoxContainer.new()
+	row.alignment=BoxContainer.ALIGNMENT_CENTER
+	col.add_child(row)
+	manual_target=option(row,["Red"],0)
+	label(row,"Power",18)
+	manual_power=HSlider.new()
+	manual_power.min_value=0.25
+	manual_power.max_value=5.0
+	manual_power.step=0.05
+	manual_power.value=2.2
+	manual_power.custom_minimum_size=Vector2(185,42)
+	row.add_child(manual_power)
+	label(row,"Spin",18)
+	manual_spin=HSlider.new()
+	manual_spin.min_value=-1.0
+	manual_spin.max_value=1.0
+	manual_spin.step=0.05
+	manual_spin.value=0.0
+	manual_spin.custom_minimum_size=Vector2(150,42)
+	row.add_child(manual_spin)
+	button(row,"Aim −",func(): manual_direction=manual_direction.rotated(-0.006); update_aim_guide())
+	button(row,"Aim +",func(): manual_direction=manual_direction.rotated(0.006); update_aim_guide())
+	manual_strike_button=button(row,"Strike",manual_strike)
+	manual_panel.hide()
+	manual_guide=MeshInstance3D.new()
+	add_child(manual_guide)
+	manual_guide.hide()
+
+func toggle_manual():
+	if watch_match or match_over or shot_in_progress: return
+	manual_enabled=not manual_enabled
+	automatic=false
+	mode_button.text="Play"
+	if manual_enabled:
+		arena.set_camera(2)
+		camera_index=2
+		camera_button.text="Overhead"
+		manual_direction=Vector2.RIGHT
+		delay=0.0
+	update_score()
+
+func refresh_manual_controls():
+	if not is_instance_valid(manual_panel): return
+	var ready=manual_enabled and not watch_match and not match_over and not between_frames and not shot_in_progress and active==0
+	manual_panel.visible=ready
+	if not ready:
+		if is_instance_valid(manual_guide): manual_guide.hide()
+		return
+	shot_button.disabled=true
+	safety_button.disabled=true
+	var old_id=manual_target.get_selected_id()
+	manual_target.clear()
+	if phase==0:
+		for value in range(2,8):
+			for i in sim.legal_for_phase(phase):
+				if int(sim.balls[i].value)==value:
+					manual_target.add_item(BALL_NAMES[value].capitalize(),i)
+					break
+	else:
+		manual_target.add_item(BALL_NAMES[phase].capitalize(),-1)
+		if free_ball_available:
+			for i in range(1,sim.balls.size()):
+				if sim.balls[i].live and int(sim.balls[i].value)!=phase:
+					manual_target.add_item("Free "+BALL_NAMES[int(sim.balls[i].value)],i)
+	var found=manual_target.get_item_index(old_id)
+	manual_target.select(found if found>=0 else 0)
+	manual_strike_button.disabled=manual_target.item_count==0
+	update_aim_guide()
+
+func _unhandled_input(event:InputEvent):
+	if not is_instance_valid(manual_panel) or not manual_panel.visible: return
+	var tap=false
+	var point=Vector2.ZERO
+	if event is InputEventScreenTouch and event.pressed:
+		tap=true
+		point=event.position
+	elif event is InputEventMouseButton and event.pressed and event.button_index==MOUSE_BUTTON_LEFT:
+		tap=true
+		point=event.position
+	if not tap: return
+	var from=camera.project_ray_origin(point)
+	var direction=camera.project_ray_normal(point)
+	if absf(direction.y)<0.0001: return
+	var distance=(Sim.R-from.y)/direction.y
+	if distance<=0.0: return
+	var world=from+direction*distance
+	if absf(world.x)>Sim.L+0.05 or absf(world.z)>Sim.W+0.05: return
+	var offset=Vector2(world.x,world.z)-Vector2(sim.balls[0].p)
+	if offset.length()<0.01: return
+	manual_direction=offset.normalized()
+	update_aim_guide()
+	get_viewport().set_input_as_handled()
+
+func update_aim_guide():
+	if not is_instance_valid(manual_guide) or not manual_panel.visible: return
+	var origin=Vector2(sim.balls[0].p)
+	var d=manual_direction.normalized()
+	var length=0.9
+	if absf(d.x)>0.0001: length=minf(length,((Sim.L if d.x>0 else -Sim.L)-origin.x)/d.x)
+	if absf(d.y)>0.0001: length=minf(length,((Sim.W if d.y>0 else -Sim.W)-origin.y)/d.y)
+	var end=origin+d*maxf(0.0,length)
+	var mesh=ImmediateMesh.new()
+	var material=StandardMaterial3D.new()
+	material.shading_mode=BaseMaterial3D.SHADING_MODE_UNSHADED
+	material.albedo_color=Color("ffdb75")
+	mesh.surface_begin(Mesh.PRIMITIVE_LINES,material)
+	mesh.surface_add_vertex(Vector3(origin.x,Sim.R+0.008,origin.y))
+	mesh.surface_add_vertex(Vector3(end.x,Sim.R+0.008,end.y))
+	mesh.surface_end()
+	manual_guide.mesh=mesh
+	manual_guide.show()
+
+func manual_strike()->bool:
+	if not manual_enabled or watch_match or active!=0 or match_over or between_frames or shot_in_progress: return false
+	var legal=sim.legal_for_phase(phase)
+	if legal.is_empty(): return false
+	if timed_frame and frame_seconds>=600 and scores[0]!=scores[1]:
+		finish_frame()
+		return false
+	if check_concession(): return false
+	var selection=manual_target.get_selected_id()
+	free_nomination=-1
+	nominated=phase
+	if phase==0:
+		if not legal.has(selection): return false
+		nominated=int(sim.balls[selection].value)
+	elif free_ball_available and selection>0 and selection<sim.balls.size() and sim.balls[selection].live and int(sim.balls[selection].value)!=phase:
+		free_nomination=selection
+		say("Free ball nominated: "+BALL_NAMES[int(sim.balls[selection].value)])
+	var skills=instant_skills(0)
+	capture_stroke()
+	planned_pot=true
+	planned_long=false
+	if selection>0: planned_long=Vector2(sim.balls[0].p).distance_to(Vector2(sim.balls[selection].p))>1.4
+	chasing_snookers=sim.snookers_required(scores[1]-scores[0],phase)>0
+	free_ball_available=false
+	cue_in_hand=false
+	force_safety=false
+	var aim=manual_direction.rotated(sim.rng.randfn(0.0,0.0007*(21.0-float(skills[4]))))
+	var pace=float(manual_power.value)*clampf(1.0+sim.rng.randfn(0.0,0.002*(21.0-float(skills[2]))),0.9,1.1)
+	var spin=clampf(float(manual_spin.value)+sim.rng.randfn(0.0,0.007*(21.0-float(skills[5]))),-1.0,1.0)
+	say("%s plays a manual shot on %s." % [who(0),BALL_NAMES[nominated]])
+	arena.show_stroke(sim.balls[0].p,aim,speed)
+	sim.strike(aim,pace,spin)
+	shot_in_progress=true
+	shot_count+=1
+	if timed_frame: frame_seconds+=10.0 if frame_seconds<300 else 7.0
 	update_score()
 	return true

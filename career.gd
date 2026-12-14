@@ -284,7 +284,9 @@ func show_dashboard():
 				CareerState.match_requested=true
 				get_tree().change_scene_to_file("res://Main.tscn")
 			])
-			if not resumed: actions.append(["Simulate",func(): CareerState.fast_match(); show_dashboard()])
+			if not resumed:
+				if CareerState.event_kind(event.info)=="Amateur": actions.append(["Sim event",func(): CareerState.quick_amateur(); show_dashboard()])
+				else: actions.append(["Simulate",func(): CareerState.fast_match(); show_dashboard()])
 			actions.append(["Bracket",show_bracket])
 		else: actions=[["Advance",advance],["Bracket",show_bracket]]
 	elif not CareerState.data.get("spectator_event",{}).is_empty():
@@ -299,8 +301,9 @@ func show_dashboard():
 	elif not CareerState.is_pro(0):
 		heading="Q SCHOOL"
 		detail="Attempts %d/2 • Four wins to qualify" % CareerState.q_attempts_used()
-		if CareerState.can_enter_q_school(): actions.append(["Enter Q School",func(): CareerState.enter_q_school(); show_dashboard()])
-		else: detail="Next opportunity: start of next season."
+		if CareerState.can_enter_q_school(): actions.append(["Q School",func(): CareerState.enter_q_school(); show_dashboard()])
+		else: detail="Next Q School: start of next season."
+		if CareerState.amateur_open(): actions.append(["Amateur",show_amateur])
 		actions.append(["Advance",advance])
 	elif CareerState.can_enter():
 		var event=CareerState.event_at(int(CareerState.data.turn))
@@ -417,6 +420,7 @@ func advance():
 
 func show_schedule():
 	clear_screen("TOURNAMENT SCHEDULE",subtitle())
+	if CareerState.amateur_open(): btn(body,"Amateur circuit — Origins",show_amateur)
 	if not CareerState.is_pro(0) and not CareerState.is_retired(0):
 		var q=panel(body)
 		txt(q,"01 | Q School — two events",22)
@@ -754,6 +758,10 @@ func select_management(parent:Control,title:String,options:Array,key:String):
 func show_management():
 	tab="Management"
 	clear_screen("CAREER MANAGEMENT",subtitle())
+	var life=panel(body)
+	txt(life,"LIFE & LIFESTYLE",24,Color("e5bd75"))
+	btn(life,"Family and relationships",show_family)
+	btn(life,"Luxury purchases",show_luxuries)
 	var f:Dictionary=CareerState.data.finance
 	var p=panel(body)
 	txt(p,"Bank balance: £%d" % int(f.cash),28,Color("a7e4ba"))
@@ -915,3 +923,102 @@ func show_mini_ready(kind:String):
 	mini_ready_button=btn(contents,"I'm ready — start",func(): show_origins(true))
 	mini_ready_button.custom_minimum_size.y=100
 	btn(contents,"Not now — save and exit",show_saves)
+
+func show_amateur():
+	tab="Schedule"
+	clear_screen("AMATEUR CIRCUIT",subtitle())
+	if not CareerState.amateur_open():
+		txt(body,"The introductory amateur circuit ends after your first Q School entry.",22)
+		return
+	var summary=panel(body)
+	var circuit:Dictionary=CareerState.data.amateur_circuit
+	txt(summary,"OPTIONAL PRE-TOUR EVENTS",24,Color("e5bd75"))
+	txt(summary,"Short best-of-three or best-of-five matches. Play individual rounds, simulate the whole event, or skip it. Q School is always available when scheduled.",20)
+	txt(summary,"%d wins • %d losses • %d titles" % [circuit.wins,circuit.losses,circuit.titles.size()],22)
+	var current=CareerState.amateur_event()
+	if not current.is_empty():
+		var card=panel(body)
+		txt(card,str(current.name),26)
+		txt(card,"%d players • Best of %d • £%d winner's prize" % [current.field,current.best,current.prize],20)
+		btn(card,"Enter and play",func(): CareerState.enter_amateur(); show_dashboard())
+		btn(card,"Simulate whole tournament",func(): CareerState.quick_amateur(); show_amateur())
+	elif CareerState.active_event() and CareerState.event_kind(CareerState.data.event.info)=="Amateur":
+		btn(summary,"Return to tournament",show_dashboard)
+	for item in CareerState.AMATEUR_EVENTS:
+		if CareerState.age_of(0)>int(item.get("max_age",999)): continue
+		var p=panel(body)
+		txt(p,"Fortnight %d • %s" % [item.turn,item.name],22)
+		var result=str(circuit.events.get("%d:%s" % [CareerState.season(),item.name],"Not played"))
+		txt(p,"Best of %d • %d players • %s" % [item.best,item.field,result],20)
+	btn(body,"Back to dashboard",show_dashboard)
+func show_family():
+	tab="Management"
+	clear_screen("FAMILY & RELATIONSHIPS",subtitle())
+	btn(body,"Back to Office",show_management)
+	var life:Dictionary=CareerState.data.life
+	var p=panel(body)
+	if CareerState.age_of(0)<18: txt(p,"Romantic partnership opportunities begin at age 18.",22)
+	elif life.partner.is_empty():
+		txt(p,"Single",26)
+		if not life.meeting.is_empty():
+			txt(p,"You have met %s, age %d. Would you like to pursue a relationship?" % [life.meeting.name,life.meeting.age],22)
+			btn(p,"Pursue relationship",func(): CareerState.decide_meeting(true); show_family())
+			btn(p,"Not interested",func(): CareerState.decide_meeting(false); show_family())
+		else: txt(p,"New people may enter your life as you advance through the calendar.",22)
+	else:
+		var partner:Dictionary=life.partner
+		var years=int((int(CareerState.data.turn)-int(partner.since))/26)
+		txt(p,"%s • %s" % [partner.name,"Married" if bool(partner.married) else "Partner"],26)
+		txt(p,"Together for %.1f years • Age %d" % [float(int(CareerState.data.turn)-int(partner.since))/26.0,int(partner.age)+years],20)
+		if not bool(partner.married) and int(CareerState.data.turn)-int(partner.since)>=13: btn(p,"Get married",func(): CareerState.marry_partner(); show_family())
+		var end=btn(p,"End relationship",func():
+			var dialog=ConfirmationDialog.new()
+			dialog.dialog_text="End this partnership? Children remain part of your family."
+			add_child(dialog)
+			dialog.confirmed.connect(func(): CareerState.end_relationship(); show_family())
+			dialog.canceled.connect(dialog.queue_free)
+			dialog.popup_centered()
+		)
+		if int(CareerState.data.turn)-int(partner.since)>=26:
+			var allowed=true
+			for c in life.children:
+				if int(CareerState.data.turn)-int(c.born)<26: allowed=false
+			if allowed:
+				var child_name=LineEdit.new()
+				child_name.placeholder_text="Child's name"
+				child_name.custom_minimum_size.y=88
+				child_name.max_length=36
+				p.add_child(child_name)
+				var add=btn(p,"Welcome a child",func():
+					if CareerState.welcome_child(child_name.text): show_family()
+				)
+				add.disabled=true
+				child_name.text_changed.connect(func(value): add.disabled=value.strip_edges().is_empty())
+	var family=panel(body)
+	txt(family,"CHILDREN",23,Color("e5bd75"))
+	if life.children.is_empty(): txt(family,"No children.",20)
+	for c in life.children: txt(family,"%s • Age %d" % [c.name,int((int(CareerState.data.turn)-int(c.born))/26)],22)
+	var history=panel(body)
+	txt(history,"LIFE EVENTS",23,Color("e5bd75"))
+	for i in range(life.history.size()-1,maxi(-1,life.history.size()-21),-1): txt(history,str(life.history[i].text),20)
+
+func show_luxuries():
+	tab="Management"
+	clear_screen("LUXURY PURCHASES",subtitle())
+	btn(body,"Back to Office",show_management)
+	txt(body,"Available balance: £%d" % int(CareerState.data.finance.cash),26,Color("f5e1b4"))
+	txt(body,"Optional personal milestones. Purchases do not alter your snooker attributes.",21)
+	for item in CareerState.LUXURIES:
+		var p=panel(body)
+		txt(p,str(item.name),26)
+		txt(p,"£%d" % int(item.price),22)
+		var owned=CareerState.data.life.possessions.has(item.id)
+		var purchase=btn(p,"Owned" if owned else "Purchase",func():
+			var dialog=ConfirmationDialog.new()
+			dialog.dialog_text="Purchase %s for £%d?" % [item.name,item.price]
+			add_child(dialog)
+			dialog.confirmed.connect(func(): CareerState.buy_luxury(str(item.id)); show_luxuries())
+			dialog.canceled.connect(dialog.queue_free)
+			dialog.popup_centered()
+		)
+		purchase.disabled=owned or int(CareerState.data.finance.cash)<int(item.price)

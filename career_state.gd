@@ -149,6 +149,7 @@ func create_player(player_name: String, ratings: Array, through_q_school:bool=fa
 	ensure_career_systems()
 	if not origin.is_empty():
 		data["origins"]=origin.duplicate(true)
+		data["amateur_circuit"]={"open":true,"events":{},"history":[],"titles":[],"wins":0,"losses":0}
 		var origin_traits:Dictionary=origin.traits
 		player(0).ageing.resilience=clampf(float(player(0).ageing.resilience)*(1.3-float(origin_traits.resilience)/140.0),0.35,1.7)
 	save_career()
@@ -321,6 +322,7 @@ func advance() -> bool:
 	train_fortnight()
 	settle_fortnight()
 	data.turn = int(data.turn)+1
+	progress_personal_life()
 	if local_turn()==1:
 		review_tour_cards()
 		annual_development()
@@ -369,6 +371,9 @@ func complete_match(won: bool, our_frames: int, their_frames: int, high_break: i
 	var e: Dictionary = data.event
 	if event_kind(e.info)=="Qualification":
 		complete_q_school(won,our_frames,their_frames,high_break)
+		return
+	if event_kind(e.info)=="Amateur":
+		complete_amateur(won,our_frames,their_frames,high_break)
 		return
 	var r = int(e.round)
 	var opp = opponent_id()
@@ -583,6 +588,7 @@ func can_enter_q_school()->bool:
 
 func enter_q_school()->bool:
 	if not can_enter_q_school(): return false
+	if data.has("amateur_circuit"): data.amateur_circuit.open=false
 	var q:Dictionary=data.q_school
 	if int(q.season)!=season():
 		q.season=season()
@@ -714,6 +720,9 @@ func ensure_player_systems(p:Dictionary):
 
 func ensure_career_systems():
 	for p in data.players: ensure_player_systems(p)
+	ensure_personal_life()
+	if data.has("origins") and not data.has("amateur_circuit"):
+		data["amateur_circuit"]={"open":not is_pro(0) and data.q_school.history.is_empty() and q_attempts_used()==0,"events":{},"history":[],"titles":[],"wins":0,"losses":0}
 	if not data.has("finance"):
 		data["finance"]={"cash":5000+int(data.get("earnings",0)),"entries":[],"coach":0,"agent":0,"facility":0,"partner":false,"sponsor":0,"equipment":0}
 	if not data.has("spectator_event"): data["spectator_event"]={}
@@ -908,7 +917,7 @@ func watched_key(a:int,b:int,r:int)->String:
 
 func can_watch_pair(a:int,b:int)->bool:
 	var bracket=tournament_view()
-	if bracket.is_empty() or event_kind(bracket.info)=="Qualification" or a<=0 or b<=0: return false
+	if bracket.is_empty() or event_kind(bracket.info) in ["Qualification","Amateur"] or a<=0 or b<=0: return false
 	var draw:Array=bracket.draw
 	for i in range(0,draw.size(),2):
 		if int(draw[i])==a and int(draw[i+1])==b:
@@ -1010,3 +1019,161 @@ func latest_training_report()->Dictionary:
 				row["gain"]=1 if str(entry.text).contains(" → ") else 0
 		weeks.append(row)
 	return {"turn":previous,"weeks":weeks}
+
+# Short optional introductory tournaments, available only to Origins graduates
+# before their first Q School attempt. All results are separate from tour stats.
+const AMATEUR_EVENTS=[
+	{"turn":1,"name":"Local Club Open","field":8,"best":3,"level":44,"prize":120},
+	{"turn":5,"name":"Regional Amateur Open","field":8,"best":3,"level":53,"prize":250},
+	{"turn":10,"name":"Junior Championship","field":8,"best":3,"level":57,"prize":350,"max_age":21},
+	{"turn":14,"name":"National Amateur Championship","field":16,"best":5,"level":65,"prize":1000},
+	{"turn":20,"name":"International Amateur Open","field":16,"best":5,"level":71,"prize":2000},
+	{"turn":24,"name":"Club Invitational","field":8,"best":3,"level":50,"prize":200}]
+func amateur_open()->bool:
+	return data.has("origins") and bool(data.get("amateur_circuit",{}).get("open",false)) and not is_pro(0) and not is_retired(0)
+
+func amateur_event()->Dictionary:
+	if not amateur_open() or active_event(): return {}
+	for item in AMATEUR_EVENTS:
+		if int(item.turn)!=local_turn() or age_of(0)>int(item.get("max_age",999)): continue
+		var key="%d:%s" % [season(),item.name]
+		if not data.amateur_circuit.events.has(key): return item.duplicate(true)
+	return {}
+
+func enter_amateur()->bool:
+	var item=amateur_event()
+	if item.is_empty(): return false
+	var entrants:Array=[0]
+	var count=int(item.field)-1
+	# Generate or reuse age-eligible amateur opponents close to the event's standard.
+	var pool:Array=[]
+	for p in data.players:
+		var id=int(p.id)
+		if id>0 and not is_pro(id) and not is_retired(id) and age_of(id)<=int(item.get("max_age",999)) and absi(roundi(average(id))-int(item.level))<=13: pool.append(id)
+	pool=shuffled(pool)
+	for id in pool.slice(0,count): entrants.append(id)
+	while entrants.size()<count+1:
+		add_prospect(true)
+		var id=data.players.size()-1
+		var p=player(id)
+		p.age=rng.randi_range(16,mini(48,int(item.get("max_age",48))))
+		for i in range(11): p.skills[i]=clampi(roundi(rng.randfn(float(item.level),7.0)),20,92)
+		entrants.append(id)
+	var formats=[]
+	for i in range(7): formats.append(int(item.best))
+	var info={"name":item.name,"start":local_turn(),"absolute_start":int(data.turn),"duration":1,"kind":"Amateur","field":item.field,"entry":"amateur","prize":item.prize,"formats":formats,"major":false}
+	data.event={"info":info,"draw":shuffled(entrants),"round":4 if int(item.field)==8 else 3,"results":[]}
+	data.amateur_circuit.events["%d:%s" % [season(),item.name]]="In progress"
+	save_career()
+	return true
+
+func complete_amateur(won:bool,our_frames:int,their_frames:int,high_break:int):
+	var e:Dictionary=data.event
+	var circuit:Dictionary=data.amateur_circuit
+	var round_index=int(e.round)
+	var opp=opponent_id()
+	circuit.history.append({"event":e.info.name,"round":ROUND_NAMES[round_index],"opponent":player(opp).name,"us":our_frames,"them":their_frames,"turn":int(data.turn),"break":high_break})
+	var key="wins" if won else "losses"
+	circuit[key]=int(circuit[key])+1
+	var next:Array=[]
+	for i in range(0,e.draw.size(),2):
+		var a=int(e.draw[i])
+		var b=int(e.draw[i+1])
+		var w=(0 if won else opp) if a==0 or b==0 else npc_winner(a,b)
+		next.append(w)
+		e.results.append({"round":round_index,"winner":w,"loser":b if w==a else a})
+	if won and round_index<6:
+		e.draw=next
+		e.round=round_index+1
+	else:
+		var result="Champion" if won else ROUND_NAMES[round_index]
+		circuit.events["%d:%s" % [season(),e.info.name]]=result
+		if won:
+			circuit.titles.append({"event":e.info.name,"turn":int(data.turn),"opponent":player(opp).name,"us":our_frames,"them":their_frames})
+			cash_entry(int(e.info.prize),"Amateur prize — "+str(e.info.name))
+		add_news("%s: %s." % [e.info.name,result])
+		data.event={}
+	data.match_snapshot={}
+	match_requested=false
+	save_career()
+
+func quick_amateur()->bool:
+	if not active_event():
+		if not enter_amateur(): return false
+	if event_kind(data.event.info)!="Amateur" or not data.get("match_snapshot",{}).is_empty(): return false
+	while active_event() and event_kind(data.event.info)=="Amateur":
+		if not fast_match(): break
+	return not active_event()
+
+const LUXURIES=[
+	{"id":"watch","name":"Luxury watch","price":4500},
+	{"id":"car","name":"Sports car","price":65000},
+	{"id":"flat","name":"City apartment","price":180000},
+	{"id":"table","name":"Private snooker room","price":28000},
+	{"id":"villa","name":"Luxury villa","price":850000},
+	{"id":"holiday","name":"Holiday home","price":320000},
+	{"id":"supercar","name":"Supercar","price":250000},
+	{"id":"yacht","name":"Motor yacht","price":1500000}]
+func ensure_personal_life():
+	if not data.has("life"):
+		data["life"]={"partner":{},"children":[],"possessions":[],"history":[],"meeting":{},"last_meeting":0}
+func life_note(message:String):
+	data.life.history.append({"turn":int(data.turn),"text":message})
+func progress_personal_life():
+	ensure_personal_life()
+	if age_of(0)<18 or not data.life.partner.is_empty() or not data.life.meeting.is_empty(): return
+	if int(data.turn)-int(data.life.last_meeting)<6: return
+	if rng.randf()<0.12:
+		var names=["Alex","Jamie","Sam","Taylor","Morgan","Casey","Robin","Jordan","Avery","Cameron","Ellis","Charlie"]
+		data.life.meeting={"name":names[rng.randi_range(0,names.size()-1)],"age":maxi(18,age_of(0)+rng.randi_range(-4,4)),"turn":int(data.turn)}
+		data.life.last_meeting=int(data.turn)
+
+func decide_meeting(accept:bool)->bool:
+	ensure_personal_life()
+	if age_of(0)<18 or data.life.meeting.is_empty() or not data.life.partner.is_empty(): return false
+	var meeting:Dictionary=data.life.meeting
+	if accept:
+		data.life.partner={"name":meeting.name,"age":meeting.age,"since":int(data.turn),"married":false}
+		life_note("Started a relationship with "+str(meeting.name)+".")
+	else: life_note("Decided not to pursue a relationship with "+str(meeting.name)+".")
+	data.life.meeting={}
+	data.life.last_meeting=int(data.turn)
+	save_career()
+	return true
+
+func marry_partner()->bool:
+	var p:Dictionary=data.life.partner
+	if p.is_empty() or bool(p.married) or int(data.turn)-int(p.since)<13: return false
+	p.married=true
+	life_note("Married "+str(p.name)+".")
+	save_career()
+	return true
+
+func end_relationship()->bool:
+	if data.life.partner.is_empty(): return false
+	life_note("Ended relationship with "+str(data.life.partner.name)+".")
+	data.life.partner={}
+	data.life.last_meeting=int(data.turn)
+	save_career()
+	return true
+
+func welcome_child(child_name:String)->bool:
+	var name=child_name.strip_edges()
+	if age_of(0)<18 or data.life.partner.is_empty() or name.is_empty() or int(data.turn)-int(data.life.partner.since)<26: return false
+	for child in data.life.children:
+		if int(data.turn)-int(child.born)<26: return false
+	data.life.children.append({"name":name.left(36),"born":int(data.turn),"parent":data.life.partner.name})
+	life_note("Welcomed "+name.left(36)+" to the family.")
+	save_career()
+	return true
+
+func buy_luxury(id:String)->bool:
+	for item in LUXURIES:
+		if str(item.id)!=id: continue
+		if int(data.finance.cash)<int(item.price) or data.life.possessions.has(id): return false
+		cash_entry(-int(item.price),"Purchased "+str(item.name))
+		data.life.possessions.append(id)
+		life_note("Purchased "+str(item.name)+".")
+		save_career()
+		return true
+	return false

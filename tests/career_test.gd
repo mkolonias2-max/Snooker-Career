@@ -67,6 +67,8 @@ func run_checks():
 	verify_instant_result(s)
 	verify_creation_controls(s)
 	await verify_fixed_dashboard(s)
+	verify_amateur_life(s)
+	verify_manual_play(s)
 	if failures==0: print("Career checks passed")
 	quit(0 if failures==0 else 1)
 
@@ -472,3 +474,46 @@ func check_dashboard_controls(node:Node,bounds:Rect2,description:String):
 			check(bounds.encloses(child.get_global_rect()),description+" control inside viewport: "+str(child.get_global_rect()))
 			if child is Button: check(child.size.y>=70.0,description+" has large touch target")
 		check_dashboard_controls(child,bounds,description)
+
+func verify_amateur_life(s):
+	var O=preload("res://origins.gd")
+	var ratings=[65,65,65,65,65,65,65,65,65,65,65]
+	s.create_player("Dice test",ratings,true,22)
+	check(not s.amateur_open() and s.amateur_event().is_empty(),"Dice start excludes amateur circuit")
+	var origin=O.new_story("Origins amateur",22,1234)
+	s.create_player("Origins amateur",ratings,true,22,origin)
+	check(s.amateur_open() and not s.amateur_event().is_empty(),"Origins entry offers optional club event")
+	check(s.enter_amateur() and s.best_of()==3,"Short amateur match available")
+	s.complete_match(true,2,0,45)
+	s.complete_match(true,2,1,55)
+	s.complete_match(true,2,0,60)
+	check(not s.active_event() and s.data.amateur_circuit.titles.size()==1,"Amateur title awarded separately")
+	check(s.data.wins==0 and s.data.history.is_empty() and s.total_points(0)==0,"No professional wins or points from amateur")
+	check(s.enter_q_school() and not s.amateur_open(),"Amateur circuit permanently closes on Q School entry")
+	s.data.event={}
+	s.data.life.meeting={"name":"Alex","age":22,"turn":1}
+	check(s.decide_meeting(true),"Voluntary relationship")
+	s.data.turn=27
+	check(s.marry_partner() and s.welcome_child("Charlie"),"Marriage and child recorded")
+	check(not s.welcome_child("Second child"),"Child arrival cooldown")
+	var balance=int(s.data.finance.cash)
+	check(s.buy_luxury("watch") and int(s.data.finance.cash)==balance-4500,"Luxury purchase debited")
+	check(not s.buy_luxury("watch"),"Duplicate purchase blocked")
+	s.save_career()
+	s.load_career()
+	check(s.data.life.children.size()==1 and s.data.life.possessions.has("watch"),"Family and purchases persist")
+	check(s.end_relationship() and s.data.life.children.size()==1,"Children retained after separation")
+
+func verify_manual_play(s):
+	s.create_player("Manual player",[75,75,75,75,75,75,75,75,75,75,75])
+	check(s.enter_event(),"Enter event for direct play")
+	s.match_requested=true
+	var scene=load("res://Main.tscn").instantiate()
+	root.add_child(scene)
+	scene.toggle_manual()
+	check(scene.manual_enabled and scene.manual_panel.visible and scene.active==0,"Manual play enabled for human visit")
+	scene.manual_direction=Vector2.RIGHT
+	check(scene.manual_strike() and scene.shot_in_progress and scene.sim.moving and scene.shot_count==1,"Human strike uses real table physics")
+	check(not scene.manual_strike(),"Cannot shoot twice during motion")
+	root.remove_child(scene)
+	scene.free()
