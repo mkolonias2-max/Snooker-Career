@@ -325,7 +325,7 @@ func show_dashboard():
 		var event=CareerState.event_at(int(CareerState.data.turn))
 		heading=str(event.name)
 		detail="%d players • %s" % [event.field,CareerState.event_kind(event)]
-		actions=[["Enter event",func(): CareerState.enter_event(); show_dashboard()],["Skip event",advance]]
+		actions=[["Enter event",func(): CareerState.enter_event(); show_dashboard()]]
 	else:
 		var event=CareerState.event_at(int(CareerState.data.turn))
 		heading="No match scheduled" if event.is_empty() else str(event.name)
