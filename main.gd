@@ -1,7 +1,7 @@
 extends Node3D
 
 const Sim = preload("res://table_sim.gd")
-const ENGINE_REVISION = "18"
+const ENGINE_REVISION = "19"
 const Referee=preload("res://referee.gd")
 const Arena=preload("res://arena.gd")
 const SpinPicker=preload("res://spin_picker.gd")
@@ -44,6 +44,8 @@ var manual_spin_panel:PanelContainer
 var manual_spin_text:Label
 var manual_target:OptionButton
 var manual_strike_button:Button
+var manual_strike_panel:PanelContainer
+var manual_aim_row:HBoxContainer
 var manual_hint:Label
 var manual_guide:MeshInstance3D
 var manual_enabled=false
@@ -1138,9 +1140,10 @@ func make_manual_controls(base:Control):
 	manual_panel.add_theme_stylebox_override("panel",style)
 	var col=VBoxContainer.new()
 	manual_panel.add_child(col)
-	manual_hint=label(col,"Drag to aim • gold: cue ball • cyan: object ball",20)
+	manual_hint=label(col,"Gold: aim  •  White: cue ball after contact  •  Cyan: object ball",20)
 	manual_hint.horizontal_alignment=HORIZONTAL_ALIGNMENT_CENTER
 	var row=HBoxContainer.new()
+	manual_aim_row=row
 	row.alignment=BoxContainer.ALIGNMENT_CENTER
 	col.add_child(row)
 	manual_target=option(row,["Red"],0)
@@ -1186,7 +1189,30 @@ func make_manual_controls(base:Control):
 	manual_spin_panel.hide()
 	button(row,"Aim −",func(): manual_direction=manual_direction.rotated(-0.006); update_aim_guide())
 	button(row,"Aim +",func(): manual_direction=manual_direction.rotated(0.006); update_aim_guide())
-	manual_strike_button=button(row,"Strike",manual_strike)
+	# Strike is deliberately isolated from the fine-aim controls, on the left.
+	manual_strike_panel=PanelContainer.new()
+	base.add_child(manual_strike_panel)
+	manual_strike_panel.set_anchors_and_offsets_preset(Control.PRESET_CENTER_LEFT)
+	manual_strike_panel.offset_left=14
+	manual_strike_panel.offset_right=164
+	manual_strike_panel.offset_top=-42
+	manual_strike_panel.offset_bottom=42
+	var strike_style=StyleBoxFlat.new()
+	strike_style.bg_color=Color("111b24e8")
+	strike_style.set_corner_radius_all(12)
+	strike_style.set_content_margin_all(4)
+	manual_strike_panel.add_theme_stylebox_override("panel",strike_style)
+	manual_strike_button=button(manual_strike_panel,"STRIKE",manual_strike)
+	manual_strike_button.custom_minimum_size=Vector2(142,76)
+	manual_strike_button.add_theme_font_size_override("font_size",23)
+	for state in ["normal","hover","pressed"]:
+		var stylebox=StyleBoxFlat.new()
+		stylebox.bg_color=Color("974029") if state=="normal" else Color("be5733")
+		stylebox.border_color=Color("ffcd95")
+		stylebox.set_border_width_all(2)
+		stylebox.set_corner_radius_all(10)
+		manual_strike_button.add_theme_stylebox_override(state,stylebox)
+	manual_strike_panel.hide()
 	manual_panel.hide()
 	manual_guide=MeshInstance3D.new()
 	add_child(manual_guide)
@@ -1217,6 +1243,7 @@ func refresh_manual_controls():
 	var ready=manual_enabled and not watch_match and not match_over and not between_frames and not shot_in_progress and active==0
 	manual_panel.visible=ready
 	manual_spin_panel.visible=ready
+	manual_strike_panel.visible=ready
 	if not ready:
 		manual_aim_drag=false
 		manual_aim_preview={}
@@ -1285,14 +1312,15 @@ func update_aim_guide():
 	if sim.balls.is_empty() or not sim.balls[0].live: return
 	refresh_manual_camera()
 	arena.show_aiming_cue(sim.balls[0].p,manual_direction,manual_spin_picker.selected_spin)
-	manual_aim_preview=sim.preview_shot(manual_direction,float(manual_power.value))
+	manual_aim_preview=sim.preview_shot(manual_direction,float(manual_power.value),float(manual_spin_picker.selected_spin.y))
 	if manual_aim_preview.is_empty():
 		manual_guide.hide()
 		return
 	var mesh=ImmediateMesh.new()
 	add_guide_segment(mesh,manual_aim_preview.cue_start,manual_aim_preview.cue_end,Color("ffdb75"),false)
 	if int(manual_aim_preview.object_id)>=0:
-		add_guide_segment(mesh,manual_aim_preview.object_start,manual_aim_preview.object_end,Color("62e6e1"),true)
+		add_guide_segment(mesh,manual_aim_preview.cue_end,manual_aim_preview.white_end,Color("ffffff"),false)
+		add_guide_segment(mesh,manual_aim_preview.object_start,manual_aim_preview.object_end,Color("00efff"),true)
 		add_guide_ring(mesh,manual_aim_preview.cue_end)
 	if mesh.get_surface_count()==0:
 		manual_guide.hide()
@@ -1300,44 +1328,48 @@ func update_aim_guide():
 	manual_guide.mesh=mesh
 	manual_guide.show()
 
-# Draw wide cloth-space ribbons rather than one-pixel lines, for mobile readability.
+# Thick outlined cloth-space ribbons are visible against green cloth in both
+# overhead and first-person views. Keep depth testing so balls occlude guides.
 func add_guide_segment(mesh:ImmediateMesh,start:Vector2,end:Vector2,color:Color,dashed:bool):
 	var distance=start.distance_to(end)
 	if distance<0.005: return
 	var direction=(end-start)/distance
-	var material=StandardMaterial3D.new()
-	material.shading_mode=BaseMaterial3D.SHADING_MODE_UNSHADED
-	material.albedo_color=color
-	material.cull_mode=BaseMaterial3D.CULL_DISABLED
-	mesh.surface_begin(Mesh.PRIMITIVE_TRIANGLES,material)
-	var cursor=0.0
-	while cursor<distance:
-		var next=minf(distance,cursor+0.075) if dashed else distance
-		guide_quad(mesh,start+direction*cursor,start+direction*next,0.004)
-		cursor=next+0.035 if dashed else distance
-	# Arrowhead at the predicted end.
-	if distance>0.08:
-		var back=end-direction*0.045
-		var side=direction.rotated(PI*0.5)*0.019
-		for point in [end,back+side,back-side]: mesh.surface_add_vertex(Vector3(point.x,0.007,point.y))
-	mesh.surface_end()
+	for layer in range(2):
+		var material=StandardMaterial3D.new()
+		material.shading_mode=BaseMaterial3D.SHADING_MODE_UNSHADED
+		material.albedo_color=Color("07101b") if layer==0 else color
+		material.cull_mode=BaseMaterial3D.CULL_DISABLED
+		mesh.surface_begin(Mesh.PRIMITIVE_TRIANGLES,material)
+		var cursor=0.0
+		var width=0.015 if layer==0 else 0.009
+		var height=0.009 if layer==0 else 0.012
+		while cursor<distance:
+			var next=minf(distance,cursor+0.095) if dashed else distance
+			guide_quad(mesh,start+direction*cursor,start+direction*next,width,height)
+			cursor=next+0.045 if dashed else distance
+		if distance>0.08:
+			var back=end-direction*(0.065 if layer==0 else 0.052)
+			var side=direction.rotated(PI*0.5)*(0.032 if layer==0 else 0.023)
+			for point in [end,back+side,back-side]: mesh.surface_add_vertex(Vector3(point.x,height,point.y))
+		mesh.surface_end()
 
-func guide_quad(mesh:ImmediateMesh,start:Vector2,end:Vector2,width:float):
+func guide_quad(mesh:ImmediateMesh,start:Vector2,end:Vector2,width:float,height:float):
 	var side=(end-start).normalized().rotated(PI*0.5)*width
 	for point in [start+side,start-side,end+side,start-side,end-side,end+side]:
-		mesh.surface_add_vertex(Vector3(point.x,0.007,point.y))
+		mesh.surface_add_vertex(Vector3(point.x,height,point.y))
 
 func add_guide_ring(mesh:ImmediateMesh,center:Vector2):
-	var material=StandardMaterial3D.new()
-	material.shading_mode=BaseMaterial3D.SHADING_MODE_UNSHADED
-	material.albedo_color=Color("f6e2a2")
-	material.cull_mode=BaseMaterial3D.CULL_DISABLED
-	mesh.surface_begin(Mesh.PRIMITIVE_TRIANGLES,material)
-	for i in range(24):
-		var start=center+Vector2.from_angle(TAU*float(i)/24.0)*Sim.R
-		var end=center+Vector2.from_angle(TAU*float(i+1)/24.0)*Sim.R
-		guide_quad(mesh,start,end,0.002)
-	mesh.surface_end()
+	for layer in range(2):
+		var material=StandardMaterial3D.new()
+		material.shading_mode=BaseMaterial3D.SHADING_MODE_UNSHADED
+		material.albedo_color=Color("07101b") if layer==0 else Color("ffedac")
+		material.cull_mode=BaseMaterial3D.CULL_DISABLED
+		mesh.surface_begin(Mesh.PRIMITIVE_TRIANGLES,material)
+		for i in range(32):
+			var start=center+Vector2.from_angle(TAU*float(i)/32.0)*Sim.R
+			var end=center+Vector2.from_angle(TAU*float(i+1)/32.0)*Sim.R
+			guide_quad(mesh,start,end,0.008 if layer==0 else 0.004,0.014 if layer==0 else 0.017)
+		mesh.surface_end()
 
 func manual_strike()->bool:
 	if not manual_enabled or watch_match or active!=0 or match_over or between_frames or shot_in_progress: return false

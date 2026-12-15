@@ -585,6 +585,7 @@ func verify_manual_play(s):
 	scene.manual_direction=Vector2.RIGHT
 	scene.update_aim_guide()
 	check(scene.arena.aiming_cue and scene.manual_guide.visible and not scene.manual_aim_preview.is_empty(),"Cue and projected path visible while aiming")
+	check(scene.manual_strike_panel.visible and scene.manual_strike_button.get_parent()==scene.manual_strike_panel and not scene.manual_aim_row.is_ancestor_of(scene.manual_strike_button),"Strike isolated from fine aiming controls")
 	scene.update_camera()
 	check(scene.camera_index==2 and scene.camera.projection==Camera3D.PROJECTION_ORTHOGONAL,"Overhead still available from manual view")
 	scene.camera_index=4
@@ -594,6 +595,7 @@ func verify_manual_play(s):
 	check(scene.manual_strike() and scene.shot_in_progress and scene.sim.moving and scene.shot_count==1,"Human strike uses real table physics")
 	check(scene.sim.side_spin>0.2 and scene.sim.spin< -0.2,"Manual diagonal strike sends both spin components to physics")
 	check(scene.camera.position.is_equal_approx(shot_eye) and not scene.manual_guide.visible,"Eye remains stationary during stroke; aiming guide hidden")
+	check(not scene.manual_strike_panel.visible,"Strike hidden while balls move")
 	check(scene.manual_spin_picker.selected_spin==Vector2.ZERO,"Cue ball selector resets after shot")
 	check(not scene.manual_strike(),"Cannot shoot twice during motion")
 	root.remove_child(scene)
@@ -682,6 +684,7 @@ func verify_aim_prediction():
 	check(Vector2(preview.object_direction).y>0.4 and Vector2(preview.object_direction).x>0.0,"Cut produces a distinct object-ball direction")
 	check(Vector2(preview.object_end).distance_to(Vector2(preview.object_start))>0.1,"Object guide extends beyond ball")
 	check(table.balls==original and table.rng.state==rng_state,"Aiming prediction leaves physics and RNG untouched")
+	check(Vector2(preview.white_direction).y< -0.3 and Vector2(preview.white_end).distance_to(Vector2(preview.cue_end))>0.1,"Cut predicts cue-ball deflection after contact")
 	var slow=table.preview_shot(Vector2.RIGHT,0.25)
 	check(int(slow.object_id)==-1 and Vector2(slow.cue_end).x< -0.9,"Low power can stop before contact")
 	var miss=table.preview_shot(Vector2.UP,3.0)
@@ -692,3 +695,6 @@ func verify_aim_prediction():
 	straight.add_ball(1,Vector2(0.5,0.0))
 	var blocked=straight.preview_shot(Vector2.RIGHT,4.0)
 	check(int(blocked.object_id)==1 and absf(Vector2(blocked.object_end).x-(0.5-2.0*Sim.R))<0.002,"Object guide stops at next obstructing ball")
+	var follow=straight.preview_shot(Vector2.RIGHT,3.0,1.0)
+	var screw=straight.preview_shot(Vector2.RIGHT,3.0,-1.0)
+	check(Vector2(follow.white_end).x>Vector2(follow.cue_end).x and Vector2(screw.white_end).x<Vector2(screw.cue_end).x,"Post-contact guide reacts to follow and screw")

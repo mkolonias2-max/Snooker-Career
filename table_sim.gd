@@ -695,7 +695,7 @@ func preview_pocket_distance(origin:Vector2,direction:Vector2)->float:
 
 # Approximate initial cue and object ball trajectories until the next impact,
 # pocket, cushion or stop. No bounce/throw prediction and no random state changes.
-func preview_shot(direction:Vector2,pace:float)->Dictionary:
+func preview_shot(direction:Vector2,pace:float,vertical_spin:float=0.0)->Dictionary:
 	if balls.is_empty() or not balls[0].live: return {}
 	var d=direction.normalized()
 	var origin:Vector2=balls[0].p
@@ -714,7 +714,9 @@ func preview_shot(direction:Vector2,pace:float)->Dictionary:
 	if target<0: return result
 	var object_origin:Vector2=balls[target].p
 	var normal=(object_origin-cue_end).normalized()
-	var impact_speed=sqrt(maxf(0.0,pace*pace-2.0*DRAG*contact))*maxf(0.0,d.dot(normal))*0.97
+	var approach_speed=sqrt(maxf(0.0,pace*pace-2.0*DRAG*contact))
+	var normal_speed=approach_speed*maxf(0.0,d.dot(normal))
+	var impact_speed=normal_speed*0.97
 	var object_length=minf(impact_speed*impact_speed/(2.0*DRAG),minf(preview_rail_distance(object_origin,normal),preview_pocket_distance(object_origin,normal)))
 	for i in range(1,balls.size()):
 		if i==target or not balls[i].live: continue
@@ -722,4 +724,15 @@ func preview_shot(direction:Vector2,pace:float)->Dictionary:
 	result["object_start"]=object_origin
 	result["object_end"]=object_origin+normal*object_length
 	result["object_direction"]=normal
+	# Match the collision impulse and longitudinal spin transfer in step().
+	var white_velocity=d*approach_speed-normal*impact_speed+normal*normal_speed*clampf(vertical_spin,-1.0,1.0)*SPIN_TRANSFER
+	var white_direction=white_velocity.normalized()
+	var white_length=0.0
+	if white_velocity.length()>0.004:
+		white_length=minf(white_velocity.length_squared()/(2.0*DRAG),minf(preview_rail_distance(cue_end,white_direction),preview_pocket_distance(cue_end,white_direction)))
+		for k in range(1,balls.size()):
+			if k==target or not balls[k].live: continue
+			white_length=minf(white_length,preview_circle_distance(cue_end,white_direction,balls[k].p,2.0*R))
+	result["white_end"]=cue_end+white_direction*white_length
+	result["white_direction"]=white_direction
 	return result
