@@ -1,7 +1,7 @@
 extends Node3D
 
 const Sim = preload("res://table_sim.gd")
-const ENGINE_REVISION = "17"
+const ENGINE_REVISION = "18"
 const Referee=preload("res://referee.gd")
 const Arena=preload("res://arena.gd")
 const SpinPicker=preload("res://spin_picker.gd")
@@ -48,6 +48,9 @@ var manual_hint:Label
 var manual_guide:MeshInstance3D
 var manual_enabled=false
 var manual_direction=Vector2.RIGHT
+var manual_camera_order=[4,2,0,1,3]
+var manual_aim_preview:Dictionary={}
+var manual_aim_drag=false
 var instant_pending=false
 var instant_finished=false
 var fast_mode:int=0
@@ -146,9 +149,33 @@ func make_world():
 	camera=arena.camera
 
 func update_camera():
-	camera_index=(camera_index+1)%4
-	arena.set_camera(camera_index)
+	if manual_enabled:
+		var index=manual_camera_order.find(camera_index)
+		camera_index=int(manual_camera_order[(index+1)%manual_camera_order.size()])
+		refresh_manual_camera()
+		if is_instance_valid(manual_panel) and manual_panel.visible: update_aim_guide()
+	else:
+		camera_index=(camera_index+1)%4
+		arena.set_camera(camera_index)
 	if camera_button!=null: camera_button.text=arena.camera_names[camera_index]
+
+func refresh_manual_camera():
+	if not is_instance_valid(arena): return
+	if camera_index==4:
+		if manual_enabled and active==0 and not between_frames and not match_over and not sim.balls.is_empty() and sim.balls[0].live:
+			# Keep the viewpoint stationary through the stroke, not attached to
+			# the moving white ball. Re-align when the next shot is ready.
+			if not shot_in_progress: arena.set_first_person(sim.balls[0].p,manual_direction)
+		else: arena.set_camera(0)
+	else: arena.set_camera(camera_index)
+
+func leave_manual_camera():
+	manual_aim_drag=false
+	if is_instance_valid(arena): arena.hide_aiming_cue()
+	if camera_index==4:
+		camera_index=0
+		arena.set_camera(0)
+	if is_instance_valid(camera_button): camera_button.text=arena.camera_names[camera_index]
 
 func label(parent: Control, txt: String, size: int) -> Label:
 	var n = Label.new()
@@ -378,6 +405,7 @@ func start_match():
 	high_break = [0,0]
 	match_metrics={}
 	manual_enabled=false
+	leave_manual_camera()
 	instant_pending=false
 	instant_finished=false
 	match_over = false
@@ -477,6 +505,7 @@ func toggle_auto():
 	if match_over or fast_mode!=0 or instant_pending: return
 	if manual_enabled:
 		manual_enabled=false
+		leave_manual_camera()
 		refresh_manual_controls()
 	automatic = not automatic
 	mode_button.text = "Pause" if automatic else "Play"
@@ -910,6 +939,7 @@ func start_fast_sim(mode:int):
 	fast_mode=mode
 	automatic=false
 	manual_enabled=false
+	leave_manual_camera()
 	instant_pending=false
 	pending_mode=0
 	mode_button.text="Play"
@@ -1108,7 +1138,7 @@ func make_manual_controls(base:Control):
 	manual_panel.add_theme_stylebox_override("panel",style)
 	var col=VBoxContainer.new()
 	manual_panel.add_child(col)
-	manual_hint=label(col,"Tap the table to aim • choose ball, pace and spin",20)
+	manual_hint=label(col,"Drag to aim • gold: cue ball • cyan: object ball",20)
 	manual_hint.horizontal_alignment=HORIZONTAL_ALIGNMENT_CENTER
 	var row=HBoxContainer.new()
 	row.alignment=BoxContainer.ALIGNMENT_CENTER
@@ -1121,6 +1151,7 @@ func make_manual_controls(base:Control):
 	manual_power.max_value=5.0
 	manual_power.step=0.05
 	manual_power.value=2.2
+	manual_power.value_changed.connect(func(_value): update_aim_guide())
 	manual_power.custom_minimum_size=Vector2(185,42)
 	row.add_child(manual_power)
 	# The strike point on the cue ball replaces the one-axis spin slider.
@@ -1148,6 +1179,7 @@ func make_manual_controls(base:Control):
 	manual_spin_text=label(spin_col,"Centre",17)
 	manual_spin_text.horizontal_alignment=HORIZONTAL_ALIGNMENT_CENTER
 	manual_spin_picker.spin_changed.connect(update_spin_caption)
+	manual_spin_picker.spin_changed.connect(func(_value): update_aim_guide())
 	var reset=button(spin_col,"Centre",func(): manual_spin_picker.set_spin(Vector2.ZERO))
 	reset.custom_minimum_size=Vector2(0,34)
 	reset.add_theme_font_size_override("font_size",17)
@@ -1166,11 +1198,18 @@ func toggle_manual():
 	automatic=false
 	mode_button.text="Play"
 	if manual_enabled:
-		arena.set_camera(2)
-		camera_index=2
-		camera_button.text="Overhead"
+		camera_index=4
+		camera_button.text="First person"
 		manual_direction=Vector2.RIGHT
+		# Start facing a legal object ball, rather than always facing +X.
+		if not sim.balls.is_empty():
+			var legal=sim.legal_for_phase(phase)
+			if not legal.is_empty():
+				var direction=Vector2(sim.balls[legal[0]].p)-Vector2(sim.balls[0].p)
+				if direction.length_squared()>0.000001: manual_direction=direction.normalized()
 		delay=0.0
+		refresh_manual_camera()
+	else: leave_manual_camera()
 	update_score()
 
 func refresh_manual_controls():
@@ -1179,7 +1218,11 @@ func refresh_manual_controls():
 	manual_panel.visible=ready
 	manual_spin_panel.visible=ready
 	if not ready:
+		manual_aim_drag=false
+		manual_aim_preview={}
 		if is_instance_valid(manual_guide): manual_guide.hide()
+		if is_instance_valid(arena): arena.hide_aiming_cue()
+		if manual_enabled: refresh_manual_camera()
 		return
 	shot_button.disabled=true
 	safety_button.disabled=true
@@ -1204,6 +1247,17 @@ func refresh_manual_controls():
 
 func _unhandled_input(event:InputEvent):
 	if not is_instance_valid(manual_panel) or not manual_panel.visible: return
+	if camera_index==4:
+		var relative=Vector2.ZERO
+		if event is InputEventScreenDrag:
+			relative=event.relative
+		elif event is InputEventMouseMotion and (event.button_mask&MOUSE_BUTTON_MASK_LEFT)!=0:
+			relative=event.relative
+		if absf(relative.x)>0.0:
+			manual_direction=manual_direction.rotated(relative.x*0.0035).normalized()
+			update_aim_guide()
+			get_viewport().set_input_as_handled()
+			return
 	var tap=false
 	var point=Vector2.ZERO
 	if event is InputEventScreenTouch and event.pressed:
@@ -1227,23 +1281,63 @@ func _unhandled_input(event:InputEvent):
 	get_viewport().set_input_as_handled()
 
 func update_aim_guide():
-	if not is_instance_valid(manual_guide) or not manual_panel.visible: return
-	var origin=Vector2(sim.balls[0].p)
-	var d=manual_direction.normalized()
-	var length=0.9
-	if absf(d.x)>0.0001: length=minf(length,((Sim.L if d.x>0 else -Sim.L)-origin.x)/d.x)
-	if absf(d.y)>0.0001: length=minf(length,((Sim.W if d.y>0 else -Sim.W)-origin.y)/d.y)
-	var end=origin+d*maxf(0.0,length)
+	if not is_instance_valid(manual_guide) or not is_instance_valid(manual_panel) or not manual_panel.visible: return
+	if sim.balls.is_empty() or not sim.balls[0].live: return
+	refresh_manual_camera()
+	arena.show_aiming_cue(sim.balls[0].p,manual_direction,manual_spin_picker.selected_spin)
+	manual_aim_preview=sim.preview_shot(manual_direction,float(manual_power.value))
+	if manual_aim_preview.is_empty():
+		manual_guide.hide()
+		return
 	var mesh=ImmediateMesh.new()
-	var material=StandardMaterial3D.new()
-	material.shading_mode=BaseMaterial3D.SHADING_MODE_UNSHADED
-	material.albedo_color=Color("ffdb75")
-	mesh.surface_begin(Mesh.PRIMITIVE_LINES,material)
-	mesh.surface_add_vertex(Vector3(origin.x,Sim.R+0.008,origin.y))
-	mesh.surface_add_vertex(Vector3(end.x,Sim.R+0.008,end.y))
-	mesh.surface_end()
+	add_guide_segment(mesh,manual_aim_preview.cue_start,manual_aim_preview.cue_end,Color("ffdb75"),false)
+	if int(manual_aim_preview.object_id)>=0:
+		add_guide_segment(mesh,manual_aim_preview.object_start,manual_aim_preview.object_end,Color("62e6e1"),true)
+		add_guide_ring(mesh,manual_aim_preview.cue_end)
+	if mesh.get_surface_count()==0:
+		manual_guide.hide()
+		return
 	manual_guide.mesh=mesh
 	manual_guide.show()
+
+# Draw wide cloth-space ribbons rather than one-pixel lines, for mobile readability.
+func add_guide_segment(mesh:ImmediateMesh,start:Vector2,end:Vector2,color:Color,dashed:bool):
+	var distance=start.distance_to(end)
+	if distance<0.005: return
+	var direction=(end-start)/distance
+	var material=StandardMaterial3D.new()
+	material.shading_mode=BaseMaterial3D.SHADING_MODE_UNSHADED
+	material.albedo_color=color
+	material.cull_mode=BaseMaterial3D.CULL_DISABLED
+	mesh.surface_begin(Mesh.PRIMITIVE_TRIANGLES,material)
+	var cursor=0.0
+	while cursor<distance:
+		var next=minf(distance,cursor+0.075) if dashed else distance
+		guide_quad(mesh,start+direction*cursor,start+direction*next,0.004)
+		cursor=next+0.035 if dashed else distance
+	# Arrowhead at the predicted end.
+	if distance>0.08:
+		var back=end-direction*0.045
+		var side=direction.rotated(PI*0.5)*0.019
+		for point in [end,back+side,back-side]: mesh.surface_add_vertex(Vector3(point.x,0.007,point.y))
+	mesh.surface_end()
+
+func guide_quad(mesh:ImmediateMesh,start:Vector2,end:Vector2,width:float):
+	var side=(end-start).normalized().rotated(PI*0.5)*width
+	for point in [start+side,start-side,end+side,start-side,end-side,end+side]:
+		mesh.surface_add_vertex(Vector3(point.x,0.007,point.y))
+
+func add_guide_ring(mesh:ImmediateMesh,center:Vector2):
+	var material=StandardMaterial3D.new()
+	material.shading_mode=BaseMaterial3D.SHADING_MODE_UNSHADED
+	material.albedo_color=Color("f6e2a2")
+	material.cull_mode=BaseMaterial3D.CULL_DISABLED
+	mesh.surface_begin(Mesh.PRIMITIVE_TRIANGLES,material)
+	for i in range(24):
+		var start=center+Vector2.from_angle(TAU*float(i)/24.0)*Sim.R
+		var end=center+Vector2.from_angle(TAU*float(i+1)/24.0)*Sim.R
+		guide_quad(mesh,start,end,0.002)
+	mesh.surface_end()
 
 func manual_strike()->bool:
 	if not manual_enabled or watch_match or active!=0 or match_over or between_frames or shot_in_progress: return false
@@ -1279,8 +1373,9 @@ func manual_strike()->bool:
 	say("%s plays a manual shot on %s." % [who(0),BALL_NAMES[nominated]])
 	arena.show_stroke(sim.balls[0].p,aim,speed)
 	sim.strike(aim,pace,applied.y,applied.x)
-	manual_spin_picker.set_spin(Vector2.ZERO)
 	shot_in_progress=true
+	manual_panel.hide()
+	manual_spin_picker.set_spin(Vector2.ZERO)
 	shot_count+=1
 	if timed_frame: frame_seconds+=10.0 if frame_seconds<300 else 7.0
 	update_score()

@@ -667,3 +667,59 @@ func english_rebound(incoming:Vector2,rebound:Vector2,outward:Vector2)->Vector2:
 	var adjusted=rebound+tangential*side_spin*impact*0.26
 	side_spin*=0.64
 	return adjusted.limit_length(incoming.length())
+
+# Distance along a unit ray to the first intersection with a circle.
+func preview_circle_distance(origin:Vector2,direction:Vector2,center:Vector2,radius:float)->float:
+	var offset=center-origin
+	var along=offset.dot(direction)
+	var perpendicular_sq=offset.length_squared()-along*along
+	if perpendicular_sq>radius*radius or along<0.0: return INF
+	var hit=along-sqrt(maxf(0.0,radius*radius-perpendicular_sq))
+	if hit< -0.0001:
+		if offset.length_squared()<=radius*radius: return 0.0
+		return INF
+	return maxf(0.0,hit)
+
+func preview_rail_distance(origin:Vector2,direction:Vector2)->float:
+	var limit=INF
+	if absf(direction.x)>0.000001:
+		limit=minf(limit,((L-R if direction.x>0.0 else -L+R)-origin.x)/direction.x)
+	if absf(direction.y)>0.000001:
+		limit=minf(limit,((W-R if direction.y>0.0 else -W+R)-origin.y)/direction.y)
+	return maxf(0.0,limit)
+
+func preview_pocket_distance(origin:Vector2,direction:Vector2)->float:
+	var limit=INF
+	for pocket in pockets: limit=minf(limit,preview_circle_distance(origin,direction,pocket,POCKET))
+	return limit
+
+# Approximate initial cue and object ball trajectories until the next impact,
+# pocket, cushion or stop. No bounce/throw prediction and no random state changes.
+func preview_shot(direction:Vector2,pace:float)->Dictionary:
+	if balls.is_empty() or not balls[0].live: return {}
+	var d=direction.normalized()
+	var origin:Vector2=balls[0].p
+	if d.is_zero_approx(): return {}
+	var limit=minf(pace*pace/(2.0*DRAG),minf(preview_rail_distance(origin,d),preview_pocket_distance(origin,d)))
+	var target=-1
+	var contact=limit
+	for i in range(1,balls.size()):
+		if not balls[i].live: continue
+		var distance=preview_circle_distance(origin,d,balls[i].p,2.0*R)
+		if distance<contact:
+			contact=distance
+			target=i
+	var cue_end=origin+d*contact
+	var result={"cue_start":origin,"cue_end":cue_end,"object_id":target}
+	if target<0: return result
+	var object_origin:Vector2=balls[target].p
+	var normal=(object_origin-cue_end).normalized()
+	var impact_speed=sqrt(maxf(0.0,pace*pace-2.0*DRAG*contact))*maxf(0.0,d.dot(normal))*0.97
+	var object_length=minf(impact_speed*impact_speed/(2.0*DRAG),minf(preview_rail_distance(object_origin,normal),preview_pocket_distance(object_origin,normal)))
+	for i in range(1,balls.size()):
+		if i==target or not balls[i].live: continue
+		object_length=minf(object_length,preview_circle_distance(object_origin,normal,balls[i].p,2.0*R))
+	result["object_start"]=object_origin
+	result["object_end"]=object_origin+normal*object_length
+	result["object_direction"]=normal
+	return result

@@ -17,7 +17,8 @@ var shadows:Array[MeshInstance3D]=[]
 var shadow_material:StandardMaterial3D
 var camera:Camera3D
 var camera_mode=0
-var camera_names=["Broadcast","Corner","Overhead","Low angle"]
+var camera_names=["Broadcast","Corner","Overhead","Low angle","First person"]
+var aiming_cue=false
 
 func mat(color:Color,rough:float=0.8,metal:float=0.0)->StandardMaterial3D:
 	var m=StandardMaterial3D.new()
@@ -324,6 +325,7 @@ func build_cue():
 	cue.visible=false
 
 func show_stroke(p:Vector2,direction:Vector2,play_speed:float):
+	aiming_cue=false
 	cue_origin=Vector3(p.x,R+0.004,p.y)
 	cue_direction=direction.normalized()
 	cue_age=0.0
@@ -333,7 +335,7 @@ func show_stroke(p:Vector2,direction:Vector2,play_speed:float):
 	cue.position=cue_origin-Vector3(cue_direction.x,0,cue_direction.y)*0.02
 
 func animate_stroke(delta:float):
-	if not cue.visible: return
+	if aiming_cue or not cue.visible: return
 	cue_age+=delta
 	var fraction=cue_age/maxf(0.01,cue_duration)
 	if fraction>=1.0:
@@ -345,6 +347,7 @@ func animate_stroke(delta:float):
 func set_camera(index:int):
 	camera_mode=index%camera_names.size()
 	camera.projection=Camera3D.PROJECTION_PERSPECTIVE
+	camera.near=0.05
 	match camera_mode:
 		0:
 			camera.position=Vector3(0.20,2.55,3.35)
@@ -363,3 +366,32 @@ func set_camera(index:int):
 			camera.position=Vector3(-2.75,1.45,3.75)
 			camera.fov=43.0
 			camera.look_at(Vector3(0,-0.14,0),Vector3.UP)
+		4:
+			set_first_person(Vector2(-1.28,0.19),Vector2.RIGHT)
+
+# A genuine perspective camera behind the white, looking down the shot line.
+# Position it above the rails even when the cue ball lies against a cushion.
+func set_first_person(p:Vector2,direction:Vector2):
+	var d=direction.normalized()
+	if d.is_zero_approx(): d=Vector2.RIGHT
+	camera_mode=4
+	camera.projection=Camera3D.PROJECTION_PERSPECTIVE
+	camera.fov=55.0
+	camera.near=0.025
+	camera.position=Vector3(p.x-d.x*0.68,0.27,p.y-d.y*0.68)
+	camera.look_at(Vector3(p.x+d.x*0.36,0.027,p.y+d.y*0.36),Vector3.UP)
+
+func show_aiming_cue(p:Vector2,direction:Vector2,tip:Vector2=Vector2.ZERO):
+	var d=direction.normalized()
+	if d.is_zero_approx(): d=Vector2.RIGHT
+	var lateral=d.rotated(PI*0.5)
+	var offset=lateral*tip.x*R*0.82
+	aiming_cue=true
+	cue.visible=true
+	cue.rotation.y=atan2(d.x,d.y)
+	cue.position=Vector3(p.x+offset.x-d.x*0.055,R+tip.y*R*0.82,p.y+offset.y-d.y*0.055)
+
+func hide_aiming_cue():
+	if aiming_cue:
+		cue.visible=false
+		aiming_cue=false

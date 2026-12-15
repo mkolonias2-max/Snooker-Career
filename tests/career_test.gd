@@ -70,6 +70,7 @@ func run_checks():
 	await verify_fixed_dashboard(s)
 	verify_amateur_life(s)
 	verify_manual_play(s)
+	verify_aim_prediction()
 	verify_two_axis_spin()
 	await verify_touch_menus(s)
 	if failures==0: print("Career checks passed")
@@ -571,10 +572,22 @@ func verify_manual_play(s):
 	root.add_child(scene)
 	scene.toggle_manual()
 	check(scene.manual_enabled and scene.manual_panel.visible and scene.active==0,"Manual play enabled for human visit")
+	check(scene.camera_index==4 and scene.arena.camera_mode==4 and scene.camera.projection==Camera3D.PROJECTION_PERSPECTIVE,"Manual defaults to first-person perspective")
+	var white:Vector2=scene.sim.balls[0].p
+	var eye=scene.camera.position
+	check((Vector2(eye.x,eye.z)-white).dot(scene.manual_direction)< -0.5 and eye.y<0.4,"First-person eye is behind white at cue level")
 	scene.manual_direction=Vector2.RIGHT
+	scene.update_aim_guide()
+	check(scene.arena.aiming_cue and scene.manual_guide.visible and not scene.manual_aim_preview.is_empty(),"Cue and projected path visible while aiming")
+	scene.update_camera()
+	check(scene.camera_index==2 and scene.camera.projection==Camera3D.PROJECTION_ORTHOGONAL,"Overhead still available from manual view")
+	scene.camera_index=4
+	scene.update_aim_guide()
+	var shot_eye=scene.camera.position
 	scene.manual_spin_picker.set_spin(Vector2(0.5,-0.5))
 	check(scene.manual_strike() and scene.shot_in_progress and scene.sim.moving and scene.shot_count==1,"Human strike uses real table physics")
 	check(scene.sim.side_spin>0.2 and scene.sim.spin< -0.2,"Manual diagonal strike sends both spin components to physics")
+	check(scene.camera.position.is_equal_approx(shot_eye) and not scene.manual_guide.visible,"Eye remains stationary during stroke; aiming guide hidden")
 	check(scene.manual_spin_picker.selected_spin==Vector2.ZERO,"Cue ball selector resets after shot")
 	check(not scene.manual_strike(),"Cannot shoot twice during motion")
 	root.remove_child(scene)
@@ -649,3 +662,27 @@ func contains_label(node:Node,value:String)->bool:
 	for child in node.get_children():
 		if contains_label(child,value): return true
 	return false
+
+func verify_aim_prediction():
+	var Sim=preload("res://table_sim.gd")
+	var table=Sim.new()
+	table.add_ball(0,Vector2(-1.0,0.0))
+	table.add_ball(1,Vector2(0.0,0.03))
+	table.add_ball(1,Vector2(0.5,0.6))
+	var original=table.balls.duplicate(true)
+	var rng_state=table.rng.state
+	var preview=table.preview_shot(Vector2.RIGHT,3.0)
+	check(int(preview.object_id)==1,"Aim guide selects first actual object contact")
+	check(Vector2(preview.object_direction).y>0.4 and Vector2(preview.object_direction).x>0.0,"Cut produces a distinct object-ball direction")
+	check(Vector2(preview.object_end).distance_to(Vector2(preview.object_start))>0.1,"Object guide extends beyond ball")
+	check(table.balls==original and table.rng.state==rng_state,"Aiming prediction leaves physics and RNG untouched")
+	var slow=table.preview_shot(Vector2.RIGHT,0.25)
+	check(int(slow.object_id)==-1 and Vector2(slow.cue_end).x< -0.9,"Low power can stop before contact")
+	var miss=table.preview_shot(Vector2.UP,3.0)
+	check(int(miss.object_id)==-1,"Cushion-only shot has no object path")
+	var straight=Sim.new()
+	straight.add_ball(0,Vector2(-0.6,0.0))
+	straight.add_ball(1,Vector2.ZERO)
+	straight.add_ball(1,Vector2(0.5,0.0))
+	var blocked=straight.preview_shot(Vector2.RIGHT,4.0)
+	check(int(blocked.object_id)==1 and absf(Vector2(blocked.object_end).x-(0.5-2.0*Sim.R))<0.002,"Object guide stops at next obstructing ball")
