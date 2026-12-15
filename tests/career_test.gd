@@ -285,6 +285,12 @@ func verify_origins(s):
 func verify_management(s):
 	s.create_player("Systems",[70,70,70,70,70,70,70,70,70,70,70])
 	check(not s.player(0).has("potential") and s.player(0).aptitude.size()==11,"Aptitude replaces individual ceilings")
+	check(s.mastery_rate(70)>s.mastery_rate(90) and s.mastery_rate(90)>s.mastery_rate(99),"Mastery curve still slows at higher ratings")
+	check(s.mastery_rate(99)>=0.20 and s.mastery_rate(90)>=0.30,"High-level training no longer stalls")
+	var expected_weeks=0.0
+	for level in range(90,100): expected_weeks+=1.0/s.mastery_rate(level)
+	check(expected_weeks<40.0,"Baseline 90 to 100 takes fewer than 40 focused weeks on average")
+	check(s.mastery_rate(100)==0.0,"Mastery stops at 100")
 	var chance=s.training_chance(0,0)
 	s.player(0).skills[0]=95
 	check(s.training_chance(0,0)>0.0 and s.training_chance(0,0)<chance,"Elite development remains possible but slower")

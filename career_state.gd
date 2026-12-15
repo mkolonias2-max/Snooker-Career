@@ -1035,7 +1035,7 @@ func location_for(event:Dictionary)->String:
 
 func mastery_rate(level:int)->float:
 	if level>=100: return 0.0
-	return minf(0.92,0.008+0.75*pow(float(100-maxi(1,level))/75.0,1.35))
+	return minf(0.92,0.20+0.72*pow(float(100-maxi(1,level))/75.0,0.8))
 
 func training_chance(id:int,skill:int)->float:
 	var p=player(id)
