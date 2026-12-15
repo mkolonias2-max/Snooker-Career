@@ -138,6 +138,15 @@ func _ready():
 			var id:int=(0 if side==0 else CareerState.opponent_id()) if career_match else int(watch_info.a if side==0 else watch_info.b)
 			for scope in range(1,4): prior_stats[side][scope-1]=CareerState.shot_stats_for(id,scope,event)
 	timed_frame=(career_match and str(CareerState.data.event.info.name)=="Shoot Out") or (watch_match and str(watch_info.event)=="Shoot Out")
+	if Engine.has_singleton("TableBridge") and (career_match or watch_match):
+		var unity_session=preload("res://table_port.gd").new()
+		set_process(false)
+		set_process_unhandled_input(false)
+		if await unity_session.launch(self,CareerState,false,watch_match):
+			get_tree().call_deferred("change_scene_to_file",unity_session.home)
+			return
+		set_process(true)
+		set_process_unhandled_input(true)
 	make_world()
 	make_ui()
 	start_match()
